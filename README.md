@@ -22,6 +22,8 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   çevredeki (5, 10, 20 ya da 40 km) gemileri yanaşmış, demirde, duran ve hareketli diye ayırır. **+ Limanı takip et**
   ile liman listeye girer. "Duran": gemi hareketsizdir ama bağlı mı demirli mi olduğunu bildirmemiştir.
   Alıcının az olduğu limanlarda liste eksik kalır.
+- **Hava ve deniz:** gemi kartında, geminin son konumundaki güncel rüzgâr, dalga ve akıntı yazar. Ölçüm değil model
+  tahminidir (Open-Meteo, CC BY 4.0, anahtarsız, yalnız ticari olmayan kullanım). Ok gidiş yönünü gösterir.
 - **Listeyi taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
 - **Konumları indir (CSV):** son 24 saat, 7 gün ya da 30 günün konumlarını yarım saat aralıkla indirir.
 

@@ -569,11 +569,53 @@
                     : `<button class="btn primary" data-track="${s.mmsi}" ${hasMmsi(s.mmsi) ? "" : "disabled"}>+ Listeye ekle</button>`}
         <button class="btn" data-csv="${s.mmsi}" ${n ? "" : "disabled"} title="${n ? `${num(n)} konum, CSV` : "Bu süre için konum yok"}">Konumları indir</button>
       </div>
+      ${weatherHtml(s)}
       <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       ${detailNote ? `<p class="ext">${esc(detailNote)}</p>` : ""}
       ${s.ts && Date.now() / 1000 - s.ts > STALE_H * 3600 ? `<p class="ext">Son konum ${STALE_H} saatten eski: gemi alıcıların menzili dışında ya da vericisi kapalı olabilir.</p>` : ""}`;
     box.hidden = false;
   }
+  // Wind, waves and current now at a ship's last position: model values from Open-Meteo (free for non-commercial use, CC BY 4.0)
+  const weather = new Map();     // "lat,lon" to a tenth of a degree -> {at, wind, sea, error}
+  const FROM = ["kuzeyden", "kuzeydoğudan", "doğudan", "güneydoğudan", "güneyden", "güneybatıdan", "batıdan", "kuzeybatıdan"];
+  const TO = ["kuzeye", "kuzeydoğuya", "doğuya", "güneydoğuya", "güneye", "güneybatıya", "batıya", "kuzeybatıya"];
+  function weatherAt(s) {
+    const lat = s.lat.toFixed(1), lon = s.lon.toFixed(1), key = `${lat},${lon}`, old = weather.get(key);
+    if (old && Date.now() - old.at < (old.error ? 2 : 15) * 60e3) return old;
+    const w = { at: Date.now(), wind: old?.wind, sea: old?.sea };
+    weather.set(key, w);
+    const get = (url) => fetch(`${url}?latitude=${s.lat.toFixed(2)}&longitude=${s.lon.toFixed(2)}` + (url.includes("marine")
+      ? "&current=wave_height,wave_direction,ocean_current_velocity,ocean_current_direction"
+      : "&current=wind_speed_10m,wind_direction_10m,wind_gusts_10m&wind_speed_unit=kn")).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}`); return r.json(); }).then((d) => d.current);
+    Promise.allSettled([get("https://api.open-meteo.com/v1/forecast"), get("https://marine-api.open-meteo.com/v1/marine")]).then(([wind, sea]) => {
+      if (wind.value) w.wind = wind.value;
+      if (sea.value) w.sea = sea.value;
+      w.error = wind.status === "rejected" || sea.status === "rejected";
+      w.done = true;
+      if (selected && ship(selected).lat != null) renderDetail();
+    });
+    return w;
+  }
+  function weatherHtml(s) {
+    if (s.lat == null) return "";
+    const { wind = {}, sea = {}, done, error } = weatherAt(s);
+    // the arrow points where it goes; wind and waves are named by where they come from, a current by where it goes
+    const cell = (title, value, unit, deg, names) => {
+      const towards = names === FROM ? deg + 180 : deg;
+      return `<div><dt>${title}</dt><dd>${value == null ? "—" : `${fmt(value)} <small>${unit}</small>`}</dd>${
+        value == null || deg == null ? "" : `<span class="dir"><svg viewBox="-6 -6 12 12" width="11" height="11" aria-hidden="true"><path transform="rotate(${towards})" d="M0-5 4 4 0 2-4 4Z" fill="currentColor"/></svg>${names[Math.round(deg / 45) % 8]}</span>`}</div>`;
+    };
+    const flow = sea.ocean_current_velocity;                                     // km/h
+    const note = !done && !wind.time ? "Hava ve deniz durumu yükleniyor…"
+      : !wind.time && !sea.time ? "Hava ve deniz durumu şu an alınamadı."
+      : `${wind.wind_gusts_10m != null ? `Hamle ${fmt(wind.wind_gusts_10m)} knot. ` : ""}${error ? "Bir bölümü alınamadı. " : sea.wave_height == null ? "Bu noktada dalga verisi yok. " : ""}Son konumdaki güncel model tahmini, `;
+    return `<h4>Hava ve deniz</h4><dl class="stats sea-now">
+        ${cell("Rüzgâr", wind.wind_speed_10m, "knot", wind.wind_direction_10m, FROM)}
+        ${cell("Dalga", sea.wave_height, "m", sea.wave_direction, FROM)}
+        ${cell("Akıntı", flow == null ? null : flow / 1.852, "knot", sea.ocean_current_direction, TO)}
+      </dl><p class="src">${note}${note.endsWith(", ") ? '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).' : ""}</p>`;
+  }
+
   // Who lies in the port
   function renderPort() {
     const p = ports.get(port), d = portShips.get(port), g = portGroups(port), km = kmOf(port), now = Date.now() / 1000;

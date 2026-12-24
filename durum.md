@@ -14,4 +14,4 @@
 
 **Yayınlandı (24.12.2026):** Yeni arayüz (tam ekran harita, yüzen panel, türe göre renkler) ve limanlar (arama, takip, kimler yanaşmış) `?v=10` ile yayında. Liman listesi: `collector/ports.py` (Wikidata, CC0; 4 liman elle, canlı veriyle doğrulandı) → `docs/data/ports.json`. 
 
-**Sırada (onay bekliyor):** rüzgâr, dalga ve akıntı, önce gemi kartında: Open-Meteo, anahtarsız, ticari olmayan kullanım, CC-BY 4.0 atıf, model verisi.
+**Yayınlandı (24.12.2026, `?v=11`):** gemi kartında rüzgâr, dalga ve akıntı (Open-Meteo, anahtarsız, ticari olmayan kullanım, CC-BY 4.0 atıf, model verisi). Olası sonraki adım: haritada ok katmanı.
