@@ -3,7 +3,9 @@
    Open Waters AIS API (https://openwaters.io/api/ais/), called by the browser.
    data/directory.json and data/wikidata.json only help the search: they find
    ships by IMO number or by a word inside the name, which the API does not.
-   data/bulk.json says which ships are bulk carriers: AIS itself only says "cargo".
+   data/bulk.json and data/emsa.json say which ships are bulk carriers: AIS itself
+   only says "cargo". emsa.json has no MMSI; such a ship goes by the id "imo1234567"
+   until lookup() finds it in the live source.
    Positions are never stored in the repository: the source terms forbid
    passing them on as data files. */
 (() => {
@@ -31,11 +33,13 @@
     4: "Su çekimi nedeniyle kısıtlı", 5: "Bağlı (rıhtımda)", 6: "Karaya oturmuş",
     7: "Balıkçılık yapıyor", 8: "Seyirde (yelken)", 14: "AIS-SART (acil)",
   };
-  const bulkImo = new Set(), bulkMmsi = new Map();   // from data/bulk.json; mmsi -> imo or null
-  function isBulk({ mmsi, imo, type }) {
+  const bulkImo = new Set(), bulkMmsi = new Map(), bulkNames = new Set();   // bulkMmsi: mmsi -> imo or null
+  function isBulk({ mmsi, imo, type, name, length }) {
     if (type && type < 70) return false;             // the MMSI now belongs to a tug, a yacht...
     if (imo && bulkImo.has(imo)) return true;
-    return bulkMmsi.has(mmsi) && !(imo && bulkMmsi.get(mmsi));
+    if (bulkMmsi.has(mmsi) && !(imo && bulkMmsi.get(mmsi))) return true;
+    // map tiles carry no IMO number: a big cargo ship with the name of a listed bulk carrier
+    return !imo && type >= 70 && type < 80 && length >= 100 && bulkNames.has(norm(name));
   }
   const kindOf = (s) => (isBulk(s) ? "Dökme yük" : shipType(s.type));
   const shipType = (t) => (SHIP_TYPES.find(([a, b]) => t >= a && t <= b) || [])[2] || null;
@@ -128,7 +132,26 @@
       ts: p.seen ? Date.parse(p.seen) / 1000 : null, ...(c && { lat: c[1], lon: c[0] }),
     };
   }
-  const remember = (s) => { states.set(s.mmsi, { ...states.get(s.mmsi), ...JSON.parse(JSON.stringify(s)) }); return s; };
+  function remember(s) {
+    states.set(s.mmsi, { ...states.get(s.mmsi), ...JSON.parse(JSON.stringify(s)) });
+    const row = s.imo && byMmsi.get(`imo${s.imo}`);
+    if (row) {                                       // its MMSI is known from now on
+      byMmsi.delete(`imo${s.imo}`);
+      byMmsi.set(s.mmsi, { r: [s.mmsi, row.r[1], s.type, s.imo, s.callsign], key: row.key });
+      results = results.map((m) => (m === `imo${s.imo}` ? s.mmsi : m));
+    }
+    return s;
+  }
+  const hasMmsi = (id) => !id.startsWith("imo");
+
+  // The MMSI a listed ship uses now, found by its name and checked by IMO number
+  async function lookup(id) {
+    const { imo, name } = ship(id);
+    if (!imo || !name) return null;
+    const d = await api(`/vessels?kind=vessel&q=${encodeURIComponent(norm(name))}`, "list");
+    const f = d?.features.find((x) => x.properties.imo === imo);
+    return f ? remember(toState(f)).mmsi : null;
+  }
 
   async function loadStates() {
     const ids = list.map((s) => s.mmsi);
@@ -180,7 +203,8 @@
   baseMap.addTo(map);
   map.attributionControl.addAttribution('Gemi verisi: <a href="https://openwaters.io/ais/#license">Open Waters AIS</a>, ' +
     '<a href="https://www.aishub.net">AISHub contributors</a>, <a href="https://www.barentswatch.no">BarentsWatch / Kystverket (NLOD)</a>, ' +
-    '<a href="https://www.digitraffic.fi">Fintraffic (CC BY 4.0)</a>');
+    '<a href="https://www.digitraffic.fi">Fintraffic (CC BY 4.0)</a>. ' +
+    'Dökme yük listesi: <a href="https://mrv.emsa.europa.eu/#public/emission-report">EMSA THETIS-MRV</a>, Wikidata');
 
   // Every ship, from the source's vector tiles
   const AllShips = L.GridLayer.extend({
@@ -204,7 +228,7 @@
           const f = layer.feature(i), p = f.properties, pt = f.loadGeometry()[0][0];
           const x = pt.x / layer.extent * size.x, y = pt.y / layer.extent * size.y;
           tile.ships.push({ x: xyz.x * size.x + x, y: xyz.y * size.y + y, tx: x, ty: y, p,
-                            mmsi: String(p.mmsi).padStart(9, "0"), type: p.type, ts: Date.now() / 1000 - p.age_s });
+                            mmsi: String(p.mmsi).padStart(9, "0"), type: p.type, name: p.name, length: p.length, ts: Date.now() / 1000 - p.age_s });
         }
         paint(tile);
         done(null, tile);
@@ -257,7 +281,7 @@
         if (x < nw.x || x > se.x || y < nw.y || y > se.y || !isBulk(s)) continue;
         found.set(s.mmsi, s);
         const old = states.get(s.mmsi);
-        if (!old || old.fromTile) states.set(s.mmsi, { mmsi: s.mmsi, name: s.p.name, type: s.type, flag: s.p.flag, ts: s.ts, fromTile: true });
+        if (!old || old.fromTile) states.set(s.mmsi, { mmsi: s.mmsi, name: s.name, type: s.type, length: s.length, flag: s.p.flag, ts: s.ts, fromTile: true });
       }
     }
     return [...found.values()].sort((a, c) => c.ts - a.ts).map((s) => s.mmsi);
@@ -383,7 +407,7 @@
       ["Varış yeri", s.destination], ["Tahmini varış", etaText(s.eta)],
       ["Konum", s.lat != null ? coord(s.lat, s.lon) : null],
       ["Bayrak", s.flag ? country(s.flag) : null],
-      ["MMSI", s.mmsi], ["IMO", s.imo], ["Çağrı işareti", s.callsign],
+      ["MMSI", hasMmsi(s.mmsi) ? s.mmsi : null], ["IMO", s.imo], ["Çağrı işareti", s.callsign],
       ["Boyut", s.length ? `${s.length} × ${s.beam ?? "?"} m` : null],
       ["Su çekimi", s.draught ? `${s.draught} m` : null],
     ].filter(([, v]) => v != null && v !== "");
@@ -392,7 +416,7 @@
       <div class="type">${esc(kindOf(s) || "Tipi bilinmiyor")}</div>
       <div class="actions">
         ${s.tracked ? `<button class="btn danger" data-untrack="${s.mmsi}">Listeden çıkar</button>`
-                    : `<button class="btn primary" data-track="${s.mmsi}">+ Listeye ekle</button>`}
+                    : `<button class="btn primary" data-track="${s.mmsi}" ${hasMmsi(s.mmsi) ? "" : "disabled"}>+ Listeye ekle</button>`}
         <button class="btn" data-csv="${s.mmsi}" ${n ? "" : "disabled"}>Konumlarını indir${n ? ` (${num(n)})` : ""}</button>
       </div>
       <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
@@ -411,6 +435,7 @@
 
   // Show any ship, tracked or not
   async function select(mmsi, pan) {
+    if (!hasMmsi(mmsi)) { selectListed(mmsi, pan); return; }
     selected = mmsi; detailNote = "Yükleniyor…";
     const go = () => { const s = ship(mmsi); if (pan && s.lat != null) focus(s); return s.lat != null; };
     const moved = go();
@@ -418,6 +443,15 @@
     let note = "";
     try {
       const found = await loadShip(mmsi);
+      if (!found && !isTracked(mmsi)) {              // the ship may have changed flag, and MMSI with it
+        const now = await lookup(mmsi);
+        if (now && now !== mmsi) {
+          results = [...new Set(results.map((m) => (m === mmsi ? now : m)))];
+          renderResults();
+          if (selected === mmsi) select(now, pan);
+          return;
+        }
+      }
       if (selected === mmsi) {
         if (!moved) go();
         if (!found || ship(mmsi).lat == null) note = "Bu geminin sinyali kaynakta kayıtlı değil, bu yüzden haritada gösterilemiyor. Listeye eklerseniz duyulduğunda konumu gelir.";
@@ -430,6 +464,18 @@
       }
     }
     if (selected === mmsi) { detailNote = note; render(); }
+  }
+
+  // A ship known only by name and IMO number: find its MMSI first
+  async function selectListed(id, pan, add = false) {
+    selected = id; detailNote = "Canlı kaynakta aranıyor…"; render();
+    let mmsi = null, note = "Bu geminin sinyali kaynakta kayıtlı değil: konumu gösterilemiyor, MMSI numarası bilinmediği için listeye de eklenemiyor.";
+    try { mmsi = await lookup(id); } catch (err) { note = `Gemi aranamadı: ${err.message}.`; }
+    renderResults();
+    if (mmsi && add) track(mmsi);
+    if (selected !== id) return;
+    if (mmsi) select(mmsi, pan);
+    else { detailNote = note; render(); }
   }
 
   function fitAll() {
@@ -462,7 +508,7 @@
     busy = true;
     try {
       await loadStates();
-      if (selected && !isTracked(selected)) await loadShip(selected);
+      if (selected && hasMmsi(selected) && !isTracked(selected)) await loadShip(selected);
       if (firstLoad) { fitAll(); firstLoad = false; }
       render();
       $("status").className = "status live";
@@ -486,18 +532,32 @@
   let limit = PAGE, results = [], searchNo = 0;
 
   function loadDirectory() {
-    const get = (file) => fetch(`data/${file}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-    dirLoading ??= Promise.all([get("directory.json"), get("wikidata.json")]).then(([heard, wiki]) => {
+    dirLoading ??= Promise.all([getRows("directory.json"), getRows("wikidata.json"), listed]).then(([heard, wiki, eu]) => {
       const imos = new Set(heard.map((r) => r[3]).filter(Boolean));
       for (const r of heard) byMmsi.set(r[0], { r, key: norm(r[1]) });
       for (const r of wiki) if (!byMmsi.has(r[0]) && !(r[3] && imos.has(r[3]))) byMmsi.set(r[0], { r, key: norm(r[1]) });
+      const byImo = new Map();
+      for (const [m, { r }] of byMmsi) if (r[3]) byImo.set(r[3], m);
+      for (const s of states.values()) if (s.imo) byImo.set(s.imo, s.mmsi);
+      for (const [imo, name, year] of eu) {
+        const m = byImo.get(imo), d = byMmsi.get(m), key = norm(name);
+        if (!m) byMmsi.set(`imo${imo}`, { r: [`imo${imo}`, name, null, imo, null], key });
+        else if (!d) byMmsi.set(m, { r: [m, name, null, imo, null], key });
+        else if (!d.key.split("|").includes(key)) {      // renamed: both names can be searched
+          d.key += `|${key}`;
+          if (year >= 2024 && d.r[2] == null) d.r[1] = name;   // newer than the Wikidata name
+        }
+      }
       dirLoaded = true;
     });
     return dirLoading;
   }
 
-  const loadBulk = () => fetch("data/bulk.json").then((r) => (r.ok ? r.json() : [])).catch(() => []).then((rows) => {
+  const getRows = (file) => fetch(`data/${file}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const listed = getRows("emsa.json");
+  const loadBulk = () => Promise.all([getRows("bulk.json"), listed]).then(([rows, eu]) => {
     for (const [mmsi, imo] of rows) { bulkMmsi.set(mmsi, imo); if (imo) bulkImo.add(imo); }
+    for (const [imo, name] of eu) { bulkImo.add(imo); bulkNames.add(norm(name)); }
   });
 
   function searchFiles(q) {
@@ -506,7 +566,7 @@
     const kind = /^(BULK( CARRIERS?)?|BULKERS?|DOKME( YUK)?( GEMI(SI|LERI)?)?)$/.test(q);
     for (const { r, key } of byMmsi.values()) {
       if (kind && !key.includes(q)) { if (isBulk({ mmsi: r[0], type: r[2], imo: r[3] })) hits.push({ mmsi: r[0], rank: 3, key }); }
-      else if (digits ? String(r[3]) === q || r[0].startsWith(q) : key.includes(q)) hits.push({ mmsi: r[0], rank: key === q ? 0 : key.startsWith(q) ? 1 : 2, key });
+      else if (digits ? String(r[3]) === q || r[0].startsWith(q) : key.includes(q)) hits.push({ mmsi: r[0], rank: key.split("|").includes(q) ? 0 : key.startsWith(q) ? 1 : 2, key });
     }
     return hits.sort((a, b) => a.rank - b.rank || a.key.localeCompare(b.key)).map((h) => h.mmsi);
   }
@@ -515,7 +575,7 @@
     const now = Date.now() / 1000;
     let html = results.slice(0, limit).map((mmsi) => {
       const s = ship(mmsi);
-      const sub = [kindOf(s), s.flag ? country(s.flag) : null, `MMSI ${mmsi}`, s.imo ? `IMO ${s.imo}` : null].filter(Boolean).join(" · ");
+      const sub = [kindOf(s), s.flag ? country(s.flag) : null, hasMmsi(mmsi) ? `MMSI ${mmsi}` : null, s.imo ? `IMO ${s.imo}` : null].filter(Boolean).join(" · ");
       const pos = s.ts ? `<span class="r-pos${now - s.ts > 86400 ? " old" : ""}">${s.near ? `${esc(s.near)}, ` : ""}${ago(s.ts)}</span>` : `<span class="r-pos old">Konumu görmek için dokunun</span>`;
       const act = s.tracked ? `<button class="btn on" data-untrack="${mmsi}" title="Listeden çıkar">✓ Listede</button>` : `<button class="btn primary" data-track="${mmsi}">+ Ekle</button>`;
       return `<li class="result"><button class="r-info" data-show="${mmsi}"><span class="r-name">${esc(s.name || `MMSI ${mmsi}`)}</span><span class="r-sub">${esc(sub)}</span>${pos}</button>${act}</li>`;
@@ -543,7 +603,8 @@
     const show = (files) => {              // each source is shown as soon as it answers
       if (no !== searchNo) return;         // user kept typing
       waiting--;
-      results = [...new Set([...live, ...(files || dirLoaded ? searchFiles(q) : [])])];
+      const liveImos = new Set(live.map((m) => ship(m).imo).filter(Boolean));     // same ship under an old MMSI
+      results = [...new Set([...live, ...(files || dirLoaded ? searchFiles(q).filter((m) => !liveImos.has(ship(m).imo)) : [])])];
       if (bulkOnly) results = results.filter((m) => isBulk(ship(m)));
       else if (/^\d{9}$/.test(q) && !results.includes(q)) results.push(q);
       renderResults();
@@ -566,7 +627,7 @@
   $("searchInput").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 400); });
   document.addEventListener("click", (ev) => {
     const on = (attr) => ev.target.closest(`[data-${attr}]`)?.dataset[attr];
-    if (on("track")) track(on("track"));
+    if (on("track")) { if (hasMmsi(on("track"))) track(on("track")); else selectListed(on("track"), false, true); }
     else if (on("untrack")) untrack(on("untrack"));
     else if (on("csv")) download([on("csv")], `${nameOf(ship(on("csv")))}_konumlar`);
     else if (on("more") != null) { limit += 100; renderResults(); }
@@ -598,14 +659,14 @@
     try { await navigator.clipboard.writeText(listLink()); $("shareMsg").textContent = "Bağlantı kopyalandı. Öbür cihazda açınca bu gemiler oradaki listeye eklenir."; }
     catch { prompt("Bu bağlantıyı öbür cihazda açın:", listLink()); }
   });
-  $("range").addEventListener("change", () => { refresh(); if (selected && !isTracked(selected)) loadTrack(selected).then(render, () => {}); });
+  $("range").addEventListener("change", () => { refresh(); if (selected && hasMmsi(selected) && !isTracked(selected)) loadTrack(selected).then(render, () => {}); });
   $("fitBtn").addEventListener("click", fitAll);
   $("downloadAll").addEventListener("click", () => download(list.map((s) => s.mmsi), "gemi-konumlari"));
   $("detailClose").addEventListener("click", () => { selected = null; render(); });
 
   $("bulkOnly").checked = false;       // some browsers restore the tick on reload
   allShips.addTo(map);
-  loadBulk().then(render);
+  loadBulk().then(() => { render(); if (bulkOnly) { for (const { el } of Object.values(allShips._tiles)) paint(el); runSearch(); } });
   new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($("map"));
   loadList().then(() => { busy = false; render(); refresh(); });
   setInterval(() => { if (!document.hidden) { refresh(); if (map.hasLayer(allShips)) allShips.redraw(); } }, REFRESH_MS);
