@@ -11,7 +11,8 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   ayrıntılarıyla açılır.
 - **Tüm gemiler:** turuncu noktalar alıcıların duyduğu bütün gemilerdir. Birine dokununca
   ayrıntısı açılır. Yaklaştıkça daha çok gemi görünür.
-- **Takibe al:** gemi listeye eklenir. Liste o tarayıcıda saklanır.
+- **Ekle / çıkar:** aramada **+ Ekle**, listede **✕**. Yanlış olursa altta çıkan **Geri al**'a basın.
+  Liste o tarayıcıda saklanır.
 - **Listeyi başka cihaza taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
 - **İndir (CSV):** son 24 saat, 7 gün ya da 30 günün konumlarını yarım saat aralıkla indirir.
 

@@ -242,7 +242,6 @@ button.r-info:hover .r-name { color: var(--accent); }
 .r-pos { font-size: 12px; color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .r-pos.old { color: var(--muted); }
 .result .btn.more { width: 100%; }
-.badge { cursor: default; }
 .btn:disabled { opacity: .5; cursor: default; }
 .explore-hint { margin: 0; }
 .explore-hint[hidden] { display: none; }
@@ -263,3 +262,21 @@ button.r-info:hover .r-name { color: var(--accent); }
   .leaflet-control-attribution { font-size: 10px; }
   .leaflet-bottom.leaflet-left { margin-bottom: 46px; }
 }
+
+/* ---- add and remove ---- */
+.results { max-height: 45vh; overflow-y: auto; }   /* the watch list stays in reach */
+.ship { grid-template-columns: 4px 1fr auto auto; }
+.ship .remove { width: 34px; height: 34px; justify-content: center; align-items: center; font-size: 14px; }
+.ship .remove:hover, .ship .remove:focus-visible { color: var(--err); }
+.result .btn.on { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); background: transparent; }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 2000; max-width: calc(100vw - 24px);
+  display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 16px; border-radius: 10px;
+  background: var(--text); color: var(--panel); box-shadow: var(--shadow); font-size: 13.5px;
+}
+.toast[hidden] { display: none; }
+.toast .btn { background: transparent; border-color: currentColor; color: inherit; padding: 5px 12px; white-space: nowrap; }
+.toast .btn:hover { background: color-mix(in srgb, var(--panel) 18%, transparent); }
+@media (max-width: 760px) { .ship .remove { width: 42px; height: 42px; } }
+.detail .actions { margin: 0 0 14px; }
+@media (max-width: 760px) { .toast { width: calc(100vw - 24px); justify-content: space-between; } }

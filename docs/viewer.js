@@ -68,14 +68,29 @@
     }
   }
 
+  // Every change can be undone from the message at the bottom
+  function changeList(next, text) {
+    const before = list;
+    list = next;
+    saveList(); render(); renderResults();
+    toast(text, () => { list = before; saveList(); render(); renderResults(); refresh(); });
+  }
   function track(mmsi) {
     if (isTracked(mmsi)) return;
-    list.push({ mmsi, label: "" });
-    saveList(); render(); refresh();
+    changeList([...list, { mmsi, label: "" }], `${nameOf(ship(mmsi))} listeye eklendi.`);
+    refresh();
   }
   function untrack(mmsi) {
-    list = list.filter((s) => s.mmsi !== mmsi);
-    saveList(); render();
+    changeList(list.filter((s) => s.mmsi !== mmsi), `${nameOf(ship(mmsi))} listeden çıkarıldı.`);
+  }
+
+  let toastTimer, undo = null;
+  function toast(text, onUndo) {
+    undo = onUndo;
+    $("toastText").textContent = text;
+    $("toast").hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { $("toast").hidden = true; }, 7000);
   }
 
   // ---------------------------------------------------------------- API
@@ -287,7 +302,8 @@
         <div class="meta">
           ${s.sog != null && s.ts ? `<div class="spd">${fmt(s.sog)} kn</div>` : ""}
           <div>${s.ts ? `<span class="${stale ? "stale" : ""}">${ago(s.ts)}</span>` : `<span class="nosig">konum yok</span>`}</div>
-        </div></li>`;
+        </div>
+        <button class="icon-btn remove" data-untrack="${mmsi}" title="Listeden çıkar" aria-label="${esc(nameOf(s))} listeden çıkar">✕</button></li>`;
     }).join("");
   }
 
@@ -335,14 +351,14 @@
     $("detailBody").innerHTML = `
       <h3>${esc(nameOf(s))}</h3>
       <div class="type">${esc(shipType(s.type) || "Tipi bilinmiyor")}</div>
+      <div class="actions">
+        ${s.tracked ? `<button class="btn danger" data-untrack="${s.mmsi}">Listeden çıkar</button>`
+                    : `<button class="btn primary" data-track="${s.mmsi}">+ Listeye ekle</button>`}
+        <button class="btn" data-csv="${s.mmsi}" ${n ? "" : "disabled"}>Konumlarını indir${n ? ` (${num(n)})` : ""}</button>
+      </div>
       <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
       ${detailNote ? `<p class="ext">${esc(detailNote)}</p>` : ""}
-      ${s.ts && Date.now() / 1000 - s.ts > STALE_H * 3600 ? `<p class="ext">Son konum ${STALE_H} saatten eski: gemi alıcıların menzili dışında ya da vericisi kapalı olabilir.</p>` : ""}
-      <div class="actions">
-        ${s.tracked ? `<button class="btn danger" data-untrack="${s.mmsi}">Takipten çıkar</button>`
-                    : `<button class="btn primary" data-track="${s.mmsi}">Takibe al</button>`}
-        <button class="btn" data-csv="${s.mmsi}" ${n ? "" : "disabled"}>Konumlarını indir${n ? ` (${num(n)})` : ""}</button>
-      </div>`;
+      ${s.ts && Date.now() / 1000 - s.ts > STALE_H * 3600 ? `<p class="ext">Son konum ${STALE_H} saatten eski: gemi alıcıların menzili dışında ya da vericisi kapalı olabilir.</p>` : ""}`;
     box.hidden = false;
   }
   const render = () => { renderMap(); renderList(); renderDetail(); };
@@ -365,7 +381,7 @@
       const found = await loadShip(mmsi);
       if (selected === mmsi) {
         if (!moved) go();
-        if (!found || ship(mmsi).lat == null) note = "Bu geminin sinyali kaynakta kayıtlı değil, bu yüzden haritada gösterilemiyor. Takibe alırsanız duyulduğunda konumu gelir.";
+        if (!found || ship(mmsi).lat == null) note = "Bu geminin sinyali kaynakta kayıtlı değil, bu yüzden haritada gösterilemiyor. Listeye eklerseniz duyulduğunda konumu gelir.";
         else { detailNote = "Rota yükleniyor…"; render(); await loadTrack(mmsi); }
       }
     } catch (err) {
@@ -454,7 +470,7 @@
       const s = ship(mmsi);
       const sub = [shipType(s.type), s.flag ? country(s.flag) : null, `MMSI ${mmsi}`, s.imo ? `IMO ${s.imo}` : null].filter(Boolean).join(" · ");
       const pos = s.ts ? `<span class="r-pos${now - s.ts > 86400 ? " old" : ""}">${s.near ? `${esc(s.near)}, ` : ""}${ago(s.ts)}</span>` : `<span class="r-pos old">Konumu görmek için dokunun</span>`;
-      const act = s.tracked ? `<span class="badge">Takipte</span>` : `<button class="btn primary" data-track="${mmsi}">Takibe al</button>`;
+      const act = s.tracked ? `<button class="btn on" data-untrack="${mmsi}" title="Listeden çıkar">✓ Listede</button>` : `<button class="btn primary" data-track="${mmsi}">+ Ekle</button>`;
       return `<li class="result"><button class="r-info" data-show="${mmsi}"><span class="r-name">${esc(s.name || `MMSI ${mmsi}`)}</span><span class="r-sub">${esc(sub)}</span>${pos}</button>${act}</li>`;
     }).join("");
     if (results.length > limit) html += `<li class="result"><button class="btn more" data-more>Daha fazla göster</button></li>`;
@@ -488,8 +504,8 @@
   $("searchInput").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 400); });
   document.addEventListener("click", (ev) => {
     const on = (attr) => ev.target.closest(`[data-${attr}]`)?.dataset[attr];
-    if (on("track")) { track(on("track")); renderResults(); }
-    else if (on("untrack")) { untrack(on("untrack")); renderResults(); }
+    if (on("track")) track(on("track"));
+    else if (on("untrack")) untrack(on("untrack"));
     else if (on("csv")) download([on("csv")], `${nameOf(ship(on("csv")))}_konumlar`);
     else if (on("more") != null) { limit += 100; renderResults(); }
     else if (on("show")) {
@@ -497,6 +513,10 @@
       if (matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
     }
   });
+  $("searchInput").addEventListener("keydown", (ev) => {      // Enter: first result on the map
+    if (ev.key === "Enter" && results.length) select(results[0], true);
+  });
+  $("undoBtn").addEventListener("click", () => { $("toast").hidden = true; undo?.(); undo = null; });
   $("worldBtn").addEventListener("click", () => {
     const show = !map.hasLayer(allShips);
     if (show) allShips.addTo(map); else allShips.remove();
