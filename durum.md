@@ -17,3 +17,5 @@
 **Yayınlandı (24.12.2026, `?v=11`):** gemi kartında rüzgâr, dalga ve akıntı (Open-Meteo, anahtarsız, ticari olmayan kullanım, CC-BY 4.0 atıf, model verisi). Olası sonraki adım: haritada ok katmanı.
 
 **Yayınlandı (24.12.2026, `?v=12`):** yeni Filtre menüsü ve doğa olayları. EONET'in kendi sayfasında lisans adı yok, yalnız sorumluluk reddi var; NASA'nın genel kuralı aksi yazmadıkça CC0.
+
+**Yayınlandı (24.12.2026, `?v=13`):** arama Gemi / Liman diye ikiye ayrıldı; 417 eksik liman eklendi (200'ü başka dilde adlı Wikidata kaydı, 217'si Natural Earth), toplam 4,770. Yalnız Japonca, Kiril ya da Arap harfli adı olan kayıtlar alınmadı. San-Pedro dahil birçok yeni limanda canlı kaynak gemi duymuyor.
