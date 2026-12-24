@@ -268,6 +268,19 @@ ul { list-style: none; margin: 0; padding: 0; }
 .event.quake { border: 1.5px solid var(--warn); color: var(--warn); }
 .event.ice { border: 1.5px solid var(--sail); color: var(--sail); }
 .storm-path { stroke: var(--err); stroke-dasharray: 3 6; }
+@media (prefers-reduced-motion: no-preference) {
+  .event.storm svg { animation: turn 5s linear infinite; }                       /* anticlockwise in the north, clockwise in the south */
+  .event.storm.south svg { animation-name: turn-south; }
+  .event.storm::after, .event.quake::before, .event.quake::after { content: ""; position: absolute; inset: 0; border: 2px solid currentColor; border-radius: 50%; pointer-events: none; animation: ripple 2.6s ease-out infinite; }
+  .event.quake::after { animation-delay: 1.3s; }
+  .event.ice svg { animation: float 3.6s ease-in-out infinite; }
+  .storm-path { animation: along 1.2s linear infinite; }                         /* towards the present place */
+}
+@keyframes turn { to { transform: rotate(-360deg); } }
+@keyframes turn-south { from { transform: scaleX(-1) rotate(0); } to { transform: scaleX(-1) rotate(-360deg); } }
+@keyframes ripple { from { transform: scale(1); opacity: .8; } to { transform: scale(2.8); opacity: 0; } }
+@keyframes float { 0%, 100% { transform: translateY(1.5px) rotate(-3deg); } 50% { transform: translateY(-1.5px) rotate(3deg); } }
+@keyframes along { to { stroke-dashoffset: -9; } }
 .leaflet-popup-content-wrapper, .leaflet-popup-tip { background: var(--panel); color: var(--text); }
 .leaflet-popup-content-wrapper { border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); }
 .leaflet-popup-content small { color: var(--muted); }

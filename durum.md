@@ -19,3 +19,5 @@
 **Yayınlandı (24.12.2026, `?v=12`):** yeni Filtre menüsü ve doğa olayları. EONET'in kendi sayfasında lisans adı yok, yalnız sorumluluk reddi var; NASA'nın genel kuralı aksi yazmadıkça CC0.
 
 **Yayınlandı (24.12.2026, `?v=13`):** arama Gemi / Liman diye ikiye ayrıldı; 417 eksik liman eklendi (200'ü başka dilde adlı Wikidata kaydı, 217'si Natural Earth), toplam 4,770. Yalnız Japonca, Kiril ya da Arap harfli adı olan kayıtlar alınmadı. San-Pedro dahil birçok yeni limanda canlı kaynak gemi duymuyor.
+
+**Yayınlandı (24.12.2026, `?v=14`):** doğa olaylarına animasyon (rüzgâr, dalga, akıntı akışı; dönen fırtına, deprem halkası, sallanan buzdağı).

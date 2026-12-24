@@ -15,7 +15,8 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   numarası tam yazılırsa gemi türüne bakılmadan bulunur. Haritada bir noktaya dokununca ayrıntısı açılır.
 - **Doğa olayları (Filtre içinde):** fırtınalar ve buzdağları (NASA EONET), son 7 günün 6 ve üstü ya da tsunami bilgisi
   yayımlanmış depremleri (USGS), denizde rüzgâr, dalga ve akıntı okları (Open-Meteo). Fırtına açıkken 500 km'den yakındaki
-  gemilere uyarı yazılır. 28 knot ve üstü rüzgâr ile 4 m ve üstü dalga renkle ayrılır. Seyir kararı için kullanılmaz.
+  gemilere uyarı yazılır. 28 knot ve üstü rüzgâr ile 4 m ve üstü dalga renkle ayrılır. Rüzgâr, dalga ve akıntı haritada akar;
+  hız güçle artar, noktalar arası ara değerdir. Cihazda "hareketi azalt" açıksa animasyon çalışmaz. Seyir kararı için kullanılmaz.
 - **Yalnız dökme yük açıkken:** harita ve arama yalnız dökme yük gemilerini gösterir; ad yazılmazsa
   haritada görünenler listelenir. AIS türü "kargo" der, dökme yük bilgisi AB emisyon raporlarından
   (EMSA THETIS-MRV), ABD (USACE), Tayvan ve Hong Kong liman kayıtlarından ve Wikidata'dan gelir; hiçbirinde olmayanlar "Kargo" görünür. MMSI'si bilinmeyen

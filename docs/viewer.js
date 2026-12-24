@@ -673,7 +673,7 @@
         const facts = k === "storm" ? [e.size && `En yüksek rüzgâr ${num(Math.round(e.size))} knot`] : k === "ice" ? [e.size && `Alanı yaklaşık ${num(Math.round(e.size * 3.43))} km²`]
           : [e.place, e.tsunami && "Bu deprem için tsunami bilgisi yayımlandı"];
         if (k === "storm" && e.path.length > 1) L.polyline(e.path, { className: "storm-path", weight: 2, interactive: false }).addTo(eventLayer);
-        L.marker([e.lat, e.lon], { icon: L.divIcon({ className: `event ${k}`, iconSize: [28, 28], html: `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${EVENT_ICON[k]}</g></svg>` }), zIndexOffset: k === "storm" ? 900 : 300, alt: e.name })
+        L.marker([e.lat, e.lon], { icon: L.divIcon({ className: `event ${k}${k === "storm" && e.lat < 0 ? " south" : ""}`, iconSize: [28, 28], html: `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${EVENT_ICON[k]}</g></svg>` }), zIndexOffset: k === "storm" ? 900 : 300, alt: e.name })
           .bindPopup(`<strong>${esc(e.name)}</strong><br>${facts.filter(Boolean).map(esc).join("<br>")}${facts.some(Boolean) ? "<br>" : ""}<small>${ago(e.ts)}, kaynak: ${k === "quake" ? "USGS" : "NASA EONET"}</small>`).addTo(eventLayer);
       }
     }
@@ -690,21 +690,33 @@
   let flowTimer, flowNo = 0;
   function drawFlows() {
     clearTimeout(flowTimer);
-    if (!["wind", "wave", "current"].some((k) => shown.has(k))) { flowLayer.clearLayers(); return; }
+    if (!FLOWS.some((k) => shown.has(k))) { flowLayer.clearLayers(); moveFlows(); return; }
+    moveFlows();                                   // what is already known moves at once, the rest when it arrives
     flowTimer = setTimeout(loadFlows, 500);
   }
+  const FLOWS = ["wind", "wave", "current"];
+  const flowStep = () => { const perDeg = 256 * 2 ** map.getZoom() / 360; return [.1, .2, .5, 1, 2, 5, 10, 20, 30].find((d) => d * perDeg >= (wide() ? 130 : 95)) || 30; };
+  function flowPoint(x, y, step) {
+    const lat = +(y * step).toFixed(2), lng = +(x * step).toFixed(2), lon = +L.latLng(lat, lng).wrap().lng.toFixed(2);
+    return { lat, lng, lon, key: `${lat},${lon}` };
+  }
+  // Strength and direction (towards, in degrees) of one flow at a grid point, or null
+  function flowOf(kind, key) {
+    const w = flowAt.wind.get(key), s = flowAt.sea.get(key);
+    const [v, deg] = kind === "wind" ? [w?.wind_speed_10m, w?.wind_direction_10m + 180] : kind === "wave" ? [s?.wave_height, s?.wave_direction + 180]
+      : [s?.ocean_current_velocity == null ? null : s.ocean_current_velocity / 1.852, s?.ocean_current_direction];
+    return v == null || !Number.isFinite(deg) ? null : { v, deg };
+  }
   async function loadFlows() {
-    const no = ++flowNo, perDeg = 256 * 2 ** map.getZoom() / 360, size = map.getSize(), { left, right } = covered();
-    const step = [.1, .2, .5, 1, 2, 5, 10, 20, 30].find((d) => d * perDeg >= (wide() ? 130 : 95)) || 30;
-    const a = map.containerPointToLatLng([left, size.y]), b = map.containerPointToLatLng([size.x - right, 0]), points = [];
-    for (let y = Math.ceil(Math.max(a.lat, -75) / step); y * step <= Math.min(b.lat, 75); y++) {
-      for (let x = Math.ceil(a.lng / step); x * step <= b.lng; x++) {
-        const lat = +(y * step).toFixed(2), lng = +(x * step).toFixed(2), lon = +L.latLng(lat, lng).wrap().lng.toFixed(2);
-        points.push({ lat, lng, lon, key: `${lat},${lon}` });
-      }
+    const no = ++flowNo, size = map.getSize(), { left, right } = covered(), step = flowStep(), points = [];
+    const a = map.containerPointToLatLng([0, size.y]), b = map.containerPointToLatLng([size.x, 0]);
+    // one point beyond each edge, so that the movement reaches the edges
+    for (let y = Math.floor(a.lat / step); y <= Math.ceil(b.lat / step); y++) {
+      if (Math.abs(y * step) > 75) continue;
+      for (let x = Math.floor(a.lng / step); x <= Math.ceil(b.lng / step); x++) points.push(flowPoint(x, y, step));
     }
     const load = async (kind, url, fields) => {
-      const store = flowAt[kind], need = points.filter((p) => !(Date.now() - store.get(p.key)?.at < 30 * 60e3)).slice(0, 150);
+      const store = flowAt[kind], need = [...new Map(points.map((p) => [p.key, p])).values()].filter((p) => !(Date.now() - store.get(p.key)?.at < 30 * 60e3)).slice(0, 150);
       if (!need.length) return;
       const r = await fetch(`${url}?latitude=${need.map((p) => p.lat)}&longitude=${need.map((p) => p.lon)}&current=${fields}`);
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -715,18 +727,106 @@
     if (shown.has("wave") || shown.has("current")) jobs.push(load("sea", "https://marine-api.open-meteo.com/v1/marine", "wave_height,wave_direction,ocean_current_velocity,ocean_current_direction"));
     const failed = (await Promise.allSettled(jobs)).some((j) => j.status === "rejected");
     if (no !== flowNo) return;
-    flowFailed = failed; drawFilter();
+    flowFailed = failed; drawFilter(); moveFlows();
     flowLayer.clearLayers();
     for (const p of points) {
-      const w = flowAt.wind.get(p.key), s = flowAt.sea.get(p.key), rows = [];
-      const row = (k, v, deg, digits) => { if (shown.has(k) && v != null) rows.push(`<span class="flow ${k}${v >= HARD[k] ? " hard" : ""}">${ARROW(deg)}${fmt(v, digits)}</span>`); };
-      if (w?.sea) row("wind", w.wind_speed_10m, w.wind_direction_10m + 180, 0);
-      row("wave", s?.wave_height, s?.wave_direction + 180, 1);
-      row("current", s?.ocean_current_velocity == null ? null : s.ocean_current_velocity / 1.852, s?.ocean_current_direction, 1);
+      const at = map.latLngToContainerPoint([p.lat, p.lng]), rows = [];
+      if (at.x < left || at.x > size.x - right || at.y < 0 || at.y > size.y) continue;      // under a panel or outside the map
+      for (const k of FLOWS) {
+        const f = shown.has(k) && (k !== "wind" || flowAt.wind.get(p.key)?.sea) && flowOf(k, p.key);
+        if (f) rows.push(`<span class="flow ${k}${f.v >= HARD[k] ? " hard" : ""}">${ARROW(f.deg)}${fmt(f.v, k === "wind" ? 0 : 1)}</span>`);
+      }
       if (rows.length) L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "flows", html: rows.join(""), iconSize: [48, 20 * rows.length] }), interactive: false, keyboard: false, zIndexOffset: -500 }).addTo(flowLayer);
     }
   }
   let flowFailed = false;
+
+  // The same values as movement: wind as streaks, waves as crests, current as slower, thicker streaks.
+  // Between the grid points the values are interpolated; the speed on the screen follows the strength.
+  const still = matchMedia("(prefers-reduced-motion: reduce)"), flowCanvas = document.createElement("canvas"), pen = flowCanvas.getContext("2d");
+  const CELL = 16, FLOW_COLORS = Object.fromEntries(Object.entries({ wind: "--accent", wave: "--sail", current: "--current", hard: "--warn" }).map(([k, v]) => [k, css.getPropertyValue(v).trim()]));
+  const PACE = { wind: (v) => 14 + 2.4 * v, wave: (v) => 9 + 6 * v, current: (v) => 8 + 16 * v };     // pixels a second
+  let fields = {}, cols = 0, drops = [], frame = 0, lastFrame = 0, corner = null;
+  map.createPane("flow").style.cssText = "z-index:250;pointer-events:none";
+  map.getPane("flow").append(flowCanvas);
+  map.on("zoomstart", () => { fields = {}; drops = []; corner = null; pen.clearRect(0, 0, flowCanvas.width, flowCanvas.height); });
+
+  function moveFlows() {
+    const on = still.matches ? [] : FLOWS.filter((k) => shown.has(k)), size = map.getSize(), step = flowStep(), dense = Math.min(devicePixelRatio || 1, 2);
+    const at = map.containerPointToLayerPoint([0, 0]);
+    if (corner) for (const d of drops) { d.x += corner.x - at.x; d.y += corner.y - at.y; }     // the map was dragged: they stay in their place
+    corner = at;
+    L.DomUtil.setPosition(flowCanvas, at);
+    if (flowCanvas.width !== size.x * dense || flowCanvas.height !== size.y * dense) {
+      flowCanvas.width = size.x * dense; flowCanvas.height = size.y * dense;
+      flowCanvas.style.width = `${size.x}px`; flowCanvas.style.height = `${size.y}px`;
+    }
+    pen.setTransform(dense, 0, 0, dense, 0, 0);
+    cols = Math.ceil(size.x / CELL) + 1;
+    const rows = Math.ceil(size.y / CELL) + 1;
+    const lngs = Array.from({ length: cols }, (_, i) => map.containerPointToLatLng([i * CELL, 0]).lng / step);
+    const lats = Array.from({ length: rows }, (_, i) => map.containerPointToLatLng([0, i * CELL]).lat / step);
+    fields = {};
+    for (const k of on) {
+      const nodes = new Map(), field = new Float32Array(cols * rows * 3).fill(NaN);
+      const node = (x, y) => {
+        const id = `${x},${y}`;
+        if (!nodes.has(id)) {
+          const f = flowOf(k, flowPoint(x, y, step).key), r = f && f.deg * Math.PI / 180;
+          nodes.set(id, f && [f.v, Math.sin(r), -Math.cos(r)]);
+        }
+        return nodes.get(id);
+      };
+      for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+        const x = Math.floor(lngs[i]), y = Math.floor(lats[j]), fx = lngs[i] - x, fy = lats[j] - y;
+        let sum = 0, v = 0, dx = 0, dy = 0;
+        for (const [n, w] of [[node(x, y), (1 - fx) * (1 - fy)], [node(x + 1, y), fx * (1 - fy)], [node(x, y + 1), (1 - fx) * fy], [node(x + 1, y + 1), fx * fy]]) {
+          if (n) { sum += w; v += w * n[0]; dx += w * n[1]; dy += w * n[2]; }
+        }
+        const long = Math.hypot(dx, dy);
+        if (sum >= .5 && long > 0) field.set([v / sum, dx / long, dy / long], (j * cols + i) * 3);
+      }
+      fields[k] = field;
+    }
+    const each = Math.min(420, Math.round(size.x * size.y / 3200 / Math.max(1, on.length * .7)));
+    drops = on.flatMap((k) => { const old = drops.filter((d) => d.k === k).slice(0, each); return [...old, ...Array.from({ length: each - old.length }, () => ({ k, age: 1, life: 0 }))]; });
+    if (on.length && !frame) { lastFrame = 0; frame = requestAnimationFrame(animate); }
+    if (!on.length) pen.clearRect(0, 0, size.x, size.y);
+  }
+  function animate(now) {
+    frame = drops.length || FLOWS.some((k) => shown.has(k)) && !still.matches ? requestAnimationFrame(animate) : 0;
+    if (now - lastFrame < 30) return;                // about 30 pictures a second is enough
+    const dt = Math.min(.1, (now - lastFrame) / 1000), size = map.getSize();
+    lastFrame = now;
+    pen.clearRect(0, 0, size.x, size.y);
+    pen.lineCap = "round";
+    for (const d of drops) {
+      const field = fields[d.k];
+      if (!field) continue;
+      if ((d.age += dt) > d.life) { d.x = Math.random() * size.x; d.y = Math.random() * size.y; const first = !d.life; d.life = 1.5 + Math.random() * 2.5; d.age = first ? Math.random() * d.life : 0; }      // not all born at once
+      const i = (Math.round(d.y / CELL) * cols + Math.round(d.x / CELL)) * 3, v = field[i], dx = field[i + 1], dy = field[i + 2];
+      if (d.x < 0 || d.y < 0 || d.x > size.x || d.y > size.y || !(v >= 0)) { d.life = 0; continue; }
+      const pace = PACE[d.k](v);
+      d.x += dx * pace * dt; d.y += dy * pace * dt;
+      const strength = Math.sin(Math.PI * Math.min(1, d.age / d.life));
+      pen.strokeStyle = v >= HARD[d.k] ? FLOW_COLORS.hard : FLOW_COLORS[d.k];
+      if (d.k === "wave") {
+        const w = 5 + Math.min(9, 2 * v);
+        pen.globalAlpha = .75 * strength; pen.lineWidth = 1.6;
+        pen.beginPath(); pen.moveTo(d.x - dy * w - dx * 3, d.y + dx * w - dy * 3);
+        pen.quadraticCurveTo(d.x + dx * 4, d.y + dy * 4, d.x + dy * w - dx * 3, d.y - dx * w - dy * 3); pen.stroke();
+        continue;
+      }
+      const long = d.k === "wind" ? 8 + Math.min(26, .9 * v) : 7 + Math.min(16, 5 * v);
+      pen.lineWidth = d.k === "wind" ? 1.7 : 2.6;
+      for (const [part, alpha] of [[1, .35], [.45, .7]]) {       // faint tail, clear head
+        pen.globalAlpha = alpha * strength;
+        pen.beginPath(); pen.moveTo(d.x - dx * long * part, d.y - dy * long * part); pen.lineTo(d.x, d.y); pen.stroke();
+      }
+    }
+    pen.globalAlpha = 1;
+  }
+  still.addEventListener("change", moveFlows);
 
   // ---------------------------------------------------------------- the Filtre menu
   function drawFilter() {
