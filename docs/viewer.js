@@ -1,13 +1,21 @@
-/* Gemi Takip — read-only viewer for GitHub Pages.
-   Data comes from data/latest.json and data/positions.csv, which the
-   GitHub Action refreshes every 30 minutes. */
+/* Gemi Takip: a static page, no server of its own.
+   Positions, search, tracks and the "all ships" layer come live from the
+   Open Waters AIS API (https://openwaters.io/api/ais/), called by the browser.
+   data/directory.json and data/wikidata.json only help the search: they find
+   ships by IMO number or by a word inside the name, which the API does not.
+   Positions are never stored in the repository: the source terms forbid
+   passing them on as data files. */
 (() => {
   "use strict";
 
-  const REFRESH_MS = 5 * 60 * 1000;
+  const API = "https://ais.openwaters.io/v1";
+  const REFRESH_MS = 2 * 60 * 1000;
+  const TRACK_MS = 30 * 60 * 1000;   // tracks are half-hourly, no need to ask more often
+  const LIST_MAX = 10;               // MMSIs per request without an API key
   const STALE_H = 2;
   const PALETTE = ["#2f7df6", "#e8590c", "#2b8a3e", "#c2255c", "#7048e8",
                    "#0c8599", "#e67700", "#5c940d", "#a61e4d", "#1864ab"];
+  const VIEWED = "#d6336c";          // a ship that is looked at but not tracked
   const SHIP_TYPES = [
     [20, 29, "Kanat etkili araç"], [30, 30, "Balıkçı"], [31, 32, "Römorkör (çekme)"],
     [33, 33, "Tarama"], [34, 34, "Dalış"], [35, 35, "Askerî"], [36, 36, "Yelkenli"],
@@ -24,26 +32,109 @@
   const shipType = (t) => (SHIP_TYPES.find(([a, b]) => t >= a && t <= b) || [])[2] || null;
 
   const $ = (id) => document.getElementById(id);
-
-  // Repo holding ships/: owner.github.io/repo/ -> github.com/owner/repo
-  const REPO = location.hostname.endsWith(".github.io")
-    ? `${location.hostname.split(".")[0]}/${location.pathname.split("/").filter(Boolean)[0]}`
-    : "AlwaLab/gemi-takip";
-  const GH = `https://github.com/${REPO}`;
-  // GitHub won't commit an empty new file, so an unnamed ship gets a comment line
-  // (the collector ignores lines starting with #).
-  const addUrl = (mmsi, label) =>
-    `${GH}/new/main/ships?filename=${mmsi}.txt&value=${encodeURIComponent(label && !/^MMSI /.test(label) ? label : `# MMSI ${mmsi}`)}`;
-  const editUrl = (mmsi) => `${GH}/edit/main/ships/${mmsi}.txt`;
-  const deleteUrl = (mmsi) => `${GH}/delete/main/ships/${mmsi}.txt`;
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const num = (n) => n.toLocaleString("en-US");
 
-  let ships = [];          // [{mmsi, color, state}]
-  let rows = [];           // parsed CSV rows
-  let selected = null;
-  let firstLoad = true;
-  const markers = new Map();
-  const tracks = new Map();
+  let list = [];             // tracked ships: [{mmsi, label}]
+  let selected = null;       // MMSI, tracked or not
+  const states = new Map();  // mmsi -> last known state from the API
+  const tracks = new Map();  // mmsi -> {days, at, points: [{t, lat, lon, sog, cog, heading, nav}]}
+  const markers = new Map(); // mmsi -> L.marker
+  const lines = new Map();   // mmsi -> L.polyline
+
+  // ---------------------------------------------------------------- watch list
+  // Kept in this browser. A link with #g=... carries it to another device.
+  const saveList = () => localStorage.setItem("gemiler", JSON.stringify(list));
+  const listLink = () => `${location.origin}${location.pathname}#g=${list.map((s) => s.mmsi + (s.label ? `~${encodeURIComponent(s.label)}` : "")).join(",")}`;
+  const isTracked = (mmsi) => list.some((s) => s.mmsi === mmsi);
+
+  async function loadList() {
+    try { list = JSON.parse(localStorage.getItem("gemiler")); } catch { list = null; }
+    if (!Array.isArray(list)) {
+      list = await fetch("data/ships.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    }
+    const m = location.hash.match(/^#g=(.+)/);
+    if (m) {
+      for (const part of m[1].split(",")) {
+        const [mmsi, label] = part.split("~");
+        let text = "";
+        try { text = decodeURIComponent(label || "").slice(0, 60); } catch { /* damaged link: keep the ship, drop the label */ }
+        if (/^\d{9}$/.test(mmsi) && !isTracked(mmsi)) list.push({ mmsi, label: text });
+      }
+      saveList();
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+  }
+
+  function track(mmsi) {
+    if (isTracked(mmsi)) return;
+    list.push({ mmsi, label: "" });
+    saveList(); render(); refresh();
+  }
+  function untrack(mmsi) {
+    list = list.filter((s) => s.mmsi !== mmsi);
+    saveList(); render();
+  }
+
+  // ---------------------------------------------------------------- API
+  // Limits without a key: 12 tracks, 20 lists and 120 requests in all per minute.
+  // Each kind waits on its own, so a busy track queue does not block the search.
+  const held = { track: 0, list: 0, other: 0 };
+  class Busy extends Error {}
+  async function api(path, kind = "other") {
+    if (Date.now() < held[kind]) throw new Busy("kaynağın dakika sınırı doldu, birazdan yeniden denenecek");
+    const r = await fetch(`${API}${path}`);
+    if (r.status === 429) {
+      held[kind] = Date.now() + 1000 * (Number(r.headers.get("Retry-After")) || 60);
+      throw new Busy("kaynağın dakika sınırı doldu, birazdan yeniden denenecek");
+    }
+    if (r.status === 404) return null;
+    if (!r.ok) throw new Error(`kaynak yanıt vermedi (HTTP ${r.status})`);
+    return r.json();
+  }
+
+  function toState(f) {
+    const p = f.properties, c = f.geometry?.coordinates;
+    return {
+      mmsi: String(p.mmsi).padStart(9, "0"), name: p.name, type: p.type, imo: p.imo, callsign: p.callsign, flag: p.flag,
+      sog: p.sog, cog: p.cog, heading: p.heading, nav: p.nav_status, destination: p.destination, eta: p.eta,
+      length: p.length, beam: p.beam, draught: p.draught, near: p.near,
+      ts: p.seen ? Date.parse(p.seen) / 1000 : null, ...(c && { lat: c[1], lon: c[0] }),
+    };
+  }
+  const remember = (s) => { states.set(s.mmsi, { ...states.get(s.mmsi), ...JSON.parse(JSON.stringify(s)) }); return s; };
+
+  async function loadStates() {
+    const ids = list.map((s) => s.mmsi);
+    for (let i = 0; i < ids.length; i += LIST_MAX) {
+      const d = await api(`/vessels?mmsi=${ids.slice(i, i + LIST_MAX).join(",")}`, "list");
+      d?.features.forEach((f) => remember(toState(f)));
+    }
+  }
+
+  async function loadShip(mmsi) {      // one ship with all its details
+    const f = await api(`/vessels/${mmsi}`);
+    if (f) remember(toState(f));
+    return Boolean(f);
+  }
+
+  async function loadTrack(mmsi) {
+    const days = Number($("range").value), old = tracks.get(mmsi);
+    if (old && old.days === days && Date.now() - old.at < TRACK_MS) return;
+    const from = new Date(Date.now() - days * 864e5).toISOString();
+    let to = "", points = [];
+    for (let page = 0; page < 3; page++) {   // at most 1,000 positions per answer
+      const d = await api(`/vessels/${mmsi}/track?interval=30m&from=${from}${to && `&to=${to}`}`, "track");
+      const g = d?.geometry, p = d?.properties;
+      if (!g || !p.times?.length) break;
+      const cs = g.type === "Point" ? [g.coordinates] : g.coordinates;
+      points = cs.map((c, i) => ({ t: p.times[i], lat: c[1], lon: c[0], sog: p.sog?.[i], cog: p.cog?.[i],
+                                   heading: p.heading?.[i], nav: p.nav_status?.[i] })).concat(points);
+      if (!p.truncated) break;
+      to = new Date(Date.parse(p.times[0]) - 1000).toISOString();
+    }
+    tracks.set(mmsi, { days, at: Date.now(), points });
+  }
 
   // ---------------------------------------------------------------- map
   const dark = matchMedia("(prefers-color-scheme: dark)").matches;
@@ -61,6 +152,77 @@
   });
   const baseMap = dark ? darkGray : osm;
   baseMap.addTo(map);
+  map.attributionControl.addAttribution('Gemi verisi: <a href="https://openwaters.io/ais/#license">Open Waters AIS</a>, ' +
+    '<a href="https://www.aishub.net">AISHub contributors</a>, <a href="https://www.barentswatch.no">BarentsWatch / Kystverket (NLOD)</a>, ' +
+    '<a href="https://www.digitraffic.fi">Fintraffic (CC BY 4.0)</a>');
+
+  // Every ship, from the source's vector tiles
+  const AllShips = L.GridLayer.extend({
+    createTile(xyz, done) {
+      const size = this.getTileSize(), dpr = window.devicePixelRatio || 1;
+      const tile = L.DomUtil.create("canvas", "leaflet-tile");
+      tile.width = size.x * dpr; tile.height = size.y * dpr;
+      tile.ships = [];
+      Promise.all([
+        fetch(`${API}/vessels/tiles/${xyz.z}/${xyz.x}/${xyz.y}?kind=vessel`).then((r) => {
+          if (r.status === 204 || r.status === 404) return null;
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+          return r.arrayBuffer();
+        }),
+        import("https://cdn.jsdelivr.net/npm/@mapbox/vector-tile@2.0.3/+esm"),
+        import("https://cdn.jsdelivr.net/npm/pbf@4.0.1/+esm"),
+      ]).then(([buf, { VectorTile }, { default: Pbf }]) => {
+        const layer = buf?.byteLength ? new VectorTile(new Pbf(new Uint8Array(buf))).layers.vessels : null;
+        const ctx = tile.getContext("2d");
+        ctx.scale(dpr, dpr);
+        for (let i = 0; i < (layer?.length || 0); i++) {
+          const f = layer.feature(i), p = f.properties, pt = f.loadGeometry()[0][0];
+          const x = pt.x / layer.extent * size.x, y = pt.y / layer.extent * size.y;
+          tile.ships.push({ x: xyz.x * size.x + x, y: xyz.y * size.y + y, mmsi: String(p.mmsi).padStart(9, "0") });
+          drawShip(ctx, x, y, p, xyz.z);
+        }
+        done(null, tile);
+      }).catch((err) => done(err, tile));
+      return tile;
+    },
+  });
+  function drawShip(ctx, x, y, p, zoom) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.globalAlpha = p.age_s > 86400 ? .4 : .95;
+    ctx.fillStyle = dark ? "#ffb454" : "#c2410c";
+    ctx.strokeStyle = "#fff";
+    ctx.beginPath();
+    if (zoom >= 9 && p.sog >= .5 && p.hdg != null) {
+      ctx.rotate(p.hdg * Math.PI / 180);
+      ctx.moveTo(0, -8); ctx.lineTo(4.8, 6); ctx.lineTo(0, 3.4); ctx.lineTo(-4.8, 6); ctx.closePath();
+      ctx.lineWidth = 1; ctx.fill(); ctx.stroke();
+    } else {
+      ctx.arc(0, 0, zoom < 5 ? 1.4 : zoom < 9 ? 2.4 : 4, 0, 7);
+      ctx.fill();
+      if (zoom >= 9) ctx.stroke();
+    }
+    ctx.restore();
+  }
+  const allShips = new AllShips({ maxNativeZoom: 14, maxZoom: 19, noWrap: false, updateWhenZooming: false, zIndex: 5 });
+  allShips.on("tileerror", () => { $("worldHint").textContent = "Tüm gemiler katmanı şu an yüklenemiyor."; });
+  allShips.on("load", () => { $("worldHint").textContent = "Turuncu: alıcıların duyduğu bütün gemiler (soluk: 24 saatten eski). Ayrıntı için birine dokunun."; });
+
+  map.on("click", (ev) => {
+    if (!map.hasLayer(allShips)) return;
+    const z = allShips._tileZoom, scale = map.getZoomScale(map.getZoom(), z);
+    const c = map.project(ev.latlng.wrap(), z);
+    let best = null, bestD = 14 / scale;
+    for (const { el, coords } of Object.values(allShips._tiles)) {
+      if (coords.z !== z) continue;
+      for (const s of el.ships) {
+        const d = Math.hypot(s.x - c.x, s.y - c.y);
+        if (d < bestD) { bestD = d; best = s.mmsi; }
+      }
+    }
+    if (best) select(best, false);
+  });
+
   L.control.layers(
     { "Harita": baseMap, ...(dark ? { "Açık harita": osm } : { "Koyu harita": darkGray }), "Okyanus": ocean, "Uydu görüntüsü": satellite },
     { "Deniz işaretleri": seamarks },
@@ -78,7 +240,6 @@
   }
 
   // ---------------------------------------------------------------- helpers
-  const toTs = (iso) => (iso ? Date.parse(iso) / 1000 : null);
   function ago(ts) {
     if (!ts) return null;
     const m = Math.max(0, (Date.now() / 1000 - ts) / 60);
@@ -93,243 +254,264 @@
     const f = (x, p, n) => `${Math.abs(x).toFixed(4)}° ${x >= 0 ? p : n}`;
     return `${f(lat, "K", "G")}, ${f(lon, "D", "B")}`;
   };
-  const nameOf = (s) => s.label || s.name || `MMSI ${s.mmsi}`;
+  const country = (code) => { try { return new Intl.DisplayNames("tr", { type: "region" }).of(code); } catch { return code; } };
+  const etaText = (e) => { const m = /^(\d\d)-(\d\d)(?: (.+))?$/.exec(e || ""); return m ? `${m[2]}.${m[1]}${m[3] ? ` ${m[3]} UTC` : ""}` : e; };
 
-  function parseCsv(text) {
-    const out = [];
-    let row = [], field = "", q = false;
-    for (let i = 0; i < text.length; i++) {
-      const c = text[i];
-      if (q) {
-        if (c === '"' && text[i + 1] === '"') { field += '"'; i++; }
-        else if (c === '"') q = false;
-        else field += c;
-      } else if (c === '"') q = true;
-      else if (c === ",") { row.push(field); field = ""; }
-      else if (c === "\n") { row.push(field.replace(/\r$/, "")); out.push(row); row = []; field = ""; }
-      else field += c;
-    }
-    if (field || row.length) { row.push(field); out.push(row); }
-    const [head, ...body] = out;
-    return body.filter((r) => r.length === head.length).map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+  // Everything known about a ship: watch list + live state + search files
+  function ship(mmsi) {
+    const i = list.findIndex((s) => s.mmsi === mmsi), d = byMmsi.get(mmsi);
+    return {
+      name: d?.r[1], type: d?.r[2], imo: d?.r[3], callsign: d?.r[4], ...states.get(mmsi), mmsi,
+      tracked: i >= 0, label: list[i]?.label, color: i >= 0 ? PALETTE[i % PALETTE.length] : VIEWED,
+    };
   }
+  const nameOf = (s) => s.label || s.name || `MMSI ${s.mmsi}`;
 
   // ---------------------------------------------------------------- render
   function renderList() {
     const ul = $("watchlist");
-    ul.innerHTML = "";
-    $("count").textContent = ships.length;
-    $("emptyMsg").hidden = ships.length > 0;
-    if (!ships.length) $("help").open = true;
-    for (const s of ships) {
-      const ts = toTs(s.last_seen);
-      const stale = ts && Date.now() / 1000 - ts > STALE_H * 3600;
-      const li = document.createElement("li");
-      li.className = "ship" + (selected === s.mmsi ? " selected" : "");
-      li.innerHTML = `
+    $("count").textContent = list.length;
+    $("emptyMsg").hidden = list.length > 0;
+    $("downloadAll").disabled = $("shareBtn").disabled = !list.length;
+    ul.innerHTML = list.map(({ mmsi }) => {
+      const s = ship(mmsi), stale = s.ts && Date.now() / 1000 - s.ts > STALE_H * 3600;
+      return `<li class="ship${selected === mmsi ? " selected" : ""}" data-show="${mmsi}">
         <span class="bar" style="background:${s.color}"></span>
         <div class="ship-info">
           <div class="name">${esc(nameOf(s))}</div>
-          ${s.label || s.name ? `<div class="sub">${[s.label && s.name ? esc(s.name) : null, `MMSI ${s.mmsi}`].filter(Boolean).join(" · ")}</div>` : ""}
+          <div class="sub">MMSI ${mmsi}</div>
           ${s.destination ? `<div class="sub">→ ${esc(s.destination)}</div>` : ""}
         </div>
         <div class="meta">
-          ${s.sog != null && ts ? `<div class="spd">${fmt(s.sog)} kn</div>` : ""}
-          <div>${ts ? `<span class="${stale ? "stale" : ""}">${ago(ts)}</span>` : `<span class="nosig">henüz konum yok</span>`}</div>
-        </div>`;
-      li.addEventListener("click", () => select(s.mmsi, true));
-      ul.appendChild(li);
-    }
+          ${s.sog != null && s.ts ? `<div class="spd">${fmt(s.sog)} kn</div>` : ""}
+          <div>${s.ts ? `<span class="${stale ? "stale" : ""}">${ago(s.ts)}</span>` : `<span class="nosig">konum yok</span>`}</div>
+        </div></li>`;
+    }).join("");
   }
 
   function renderMap() {
-    const days = Number($("range").value);
-    const since = days ? Date.now() / 1000 - days * 86400 : 0;
-    const keep = new Set(ships.map((s) => s.mmsi));
-    for (const [m, layer] of [...markers, ...tracks]) {
-      if (!keep.has(m)) { map.removeLayer(layer); markers.delete(m); tracks.delete(m); }
+    const shown = new Set(list.map((s) => s.mmsi));
+    if (selected) shown.add(selected);
+    for (const [m, layer] of [...markers, ...lines]) {
+      if (!shown.has(m)) { map.removeLayer(layer); markers.delete(m); lines.delete(m); }
     }
-    for (const s of ships) {
-      const pts = rows.filter((r) => r.mmsi === s.mmsi && toTs(r.time_utc) >= since).map((r) => [Number(r.lat), Number(r.lon)]);
-      if (tracks.has(s.mmsi)) tracks.get(s.mmsi).setLatLngs(pts).setStyle({ color: s.color });
-      else tracks.set(s.mmsi, L.polyline(pts, { color: s.color, weight: 2.5, opacity: .75 }).addTo(map));
-
+    for (const mmsi of shown) {
+      const s = ship(mmsi), big = selected === mmsi;
+      const pts = (tracks.get(mmsi)?.points || []).map((p) => [p.lat, p.lon]);
+      if (pts.length && s.lat != null) pts.push([s.lat, s.lon]);
+      if (lines.has(mmsi)) lines.get(mmsi).setLatLngs(pts).setStyle({ color: s.color });
+      else lines.set(mmsi, L.polyline(pts, { color: s.color, weight: 2.5, opacity: .75, interactive: false }).addTo(map));
       if (s.lat == null) continue;
-      const big = selected === s.mmsi;
-      let mk = markers.get(s.mmsi);
+      let mk = markers.get(mmsi);
       if (!mk) {
         mk = L.marker([s.lat, s.lon], { icon: icon(s, big), zIndexOffset: 1000 }).addTo(map);
-        mk.on("click", () => select(s.mmsi, false));
+        mk.on("click", () => select(mmsi, false));
         mk.bindTooltip("", { permanent: true, direction: "right", offset: [12, 0], className: "vessel-label" });
-        markers.set(s.mmsi, mk);
+        markers.set(mmsi, mk);
       }
       mk.setLatLng([s.lat, s.lon]).setIcon(icon(s, big)).setTooltipContent(esc(nameOf(s)));
     }
   }
 
+  let detailNote = "";       // loading or error text in the detail box
   function renderDetail() {
     const box = $("detail");
-    const s = ships.find((x) => x.mmsi === selected);
-    if (!s) { box.hidden = true; return; }
-    const ts = toTs(s.last_seen);
-    const n = rows.filter((r) => r.mmsi === s.mmsi).length;
+    if (!selected) { box.hidden = true; return; }
+    const s = ship(selected), n = tracks.get(selected)?.points.length;
     const kv = [
-      ["MMSI", s.mmsi], ["IMO", s.imo], ["Çağrı işareti", s.callsign],
-      ["Durum", NAV_STATUS[s.nav_status]],
+      ["Son konum", s.ts ? `${localTime(s.ts)} (${ago(s.ts)})` : null],
+      ["Durum", NAV_STATUS[s.nav]],
       ["Hız", s.sog != null ? `${fmt(s.sog)} knot` : null],
       ["Rota", s.cog != null ? `${fmt(s.cog, 0)}°` : null],
-      ["Varış yeri", s.destination], ["Tahmini varış", s.eta],
-      ["Boyut", s.length ? `${s.length} × ${s.width ?? "?"} m` : null],
-      ["Su çekimi", s.draught ? `${s.draught} m` : null],
+      ["Varış yeri", s.destination], ["Tahmini varış", etaText(s.eta)],
       ["Konum", s.lat != null ? coord(s.lat, s.lon) : null],
-      ["Son konum", ts ? `${localTime(ts)} (${ago(ts)})` : "henüz yok"],
-      ["Kayıtlı konum", `${n} adet`],
+      ["Bayrak", s.flag ? country(s.flag) : null],
+      ["MMSI", s.mmsi], ["IMO", s.imo], ["Çağrı işareti", s.callsign],
+      ["Boyut", s.length ? `${s.length} × ${s.beam ?? "?"} m` : null],
+      ["Su çekimi", s.draught ? `${s.draught} m` : null],
     ].filter(([, v]) => v != null && v !== "");
     $("detailBody").innerHTML = `
       <h3>${esc(nameOf(s))}</h3>
-      <div class="type">${esc(shipType(s.ship_type) || "Tip bilgisi bekleniyor")}</div>
+      <div class="type">${esc(shipType(s.type) || "Tipi bilinmiyor")}</div>
       <dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("")}</dl>
-      ${ts && Date.now() / 1000 - ts > STALE_H * 3600 ? `<p class="ext">Son konum ${STALE_H} saatten eski: gemi kıyı alıcılarının menzili dışında olabilir.</p>` : ""}
+      ${detailNote ? `<p class="ext">${esc(detailNote)}</p>` : ""}
+      ${s.ts && Date.now() / 1000 - s.ts > STALE_H * 3600 ? `<p class="ext">Son konum ${STALE_H} saatten eski: gemi alıcıların menzili dışında ya da vericisi kapalı olabilir.</p>` : ""}
       <div class="actions">
-        <button class="btn" id="dlShip" ${n ? "" : "disabled"}>Konumlarını indir</button>
-        <a class="btn" href="${editUrl(s.mmsi)}" target="_blank" rel="noopener">Etiketi değiştir</a>
-        <a class="btn danger" href="${deleteUrl(s.mmsi)}" target="_blank" rel="noopener" title="GitHub'da dosyayı silip Commit changes deyin">Takipten çıkar</a>
-      </div>
-      <p class="ext">Karşılaştır:
-        <a href="https://www.marinetraffic.com/en/ais/details/ships/mmsi:${esc(s.mmsi)}" target="_blank" rel="noopener">MarineTraffic</a> ·
-        <a href="https://www.vesselfinder.com/vessels/details/${esc(s.mmsi)}" target="_blank" rel="noopener">VesselFinder</a></p>`;
-    $("dlShip").addEventListener("click", () => downloadShip(s));
+        ${s.tracked ? `<button class="btn danger" data-untrack="${s.mmsi}">Takipten çıkar</button>`
+                    : `<button class="btn primary" data-track="${s.mmsi}">Takibe al</button>`}
+        <button class="btn" data-csv="${s.mmsi}" ${n ? "" : "disabled"}>Konumlarını indir${n ? ` (${num(n)})` : ""}</button>
+      </div>`;
     box.hidden = false;
   }
+  const render = () => { renderMap(); renderList(); renderDetail(); };
 
-  function downloadShip(s) {
-    const cols = ["time_utc", "mmsi", "name", "label", "lat", "lon", "speed_kn", "course", "heading", "nav_status", "destination"];
-    const q = (v) => (/[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v ?? "");
-    const lines = [cols.join(","), ...rows.filter((r) => r.mmsi === s.mmsi).map((r) => cols.map((c) => q(r[c])).join(","))];
+  // Centre a ship in the part of the map the detail box leaves free
+  function focus(s) {
+    const zoom = Math.max(map.getZoom(), 9), wide = !matchMedia("(max-width: 760px)").matches;
+    const c = map.project([s.lat, s.lon], zoom).add(wide ? [170, 0] : [0, map.getSize().y * .3]);
+    map.setView(map.unproject(c, zoom), zoom, { animate: false });
+  }
+
+  // Show any ship, tracked or not
+  async function select(mmsi, pan) {
+    selected = mmsi; detailNote = "Yükleniyor…";
+    const go = () => { const s = ship(mmsi); if (pan && s.lat != null) focus(s); return s.lat != null; };
+    const moved = go();
+    render();
+    let note = "";
+    try {
+      const found = await loadShip(mmsi);
+      if (selected === mmsi) {
+        if (!moved) go();
+        if (!found || ship(mmsi).lat == null) note = "Bu geminin sinyali kaynakta kayıtlı değil, bu yüzden haritada gösterilemiyor. Takibe alırsanız duyulduğunda konumu gelir.";
+        else { detailNote = "Rota yükleniyor…"; render(); await loadTrack(mmsi); }
+      }
+    } catch (err) {
+      note = `Rota ya da ayrıntılar yüklenemedi: ${err.message}.`;
+      if (err instanceof Busy) {
+        setTimeout(() => { if (selected === mmsi) select(mmsi, false); }, Math.max(held.track, held.other) - Date.now() + 1000);
+      }
+    }
+    if (selected === mmsi) { detailNote = note; render(); }
+  }
+
+  function fitAll() {
+    const lls = list.map((s) => states.get(s.mmsi)).filter((s) => s?.lat != null).map((s) => [s.lat, s.lon]);
+    if (lls.length === 1) map.setView(lls[0], 9, { animate: false });
+    else if (lls.length) map.fitBounds(lls, { padding: [60, 60], maxZoom: 10, animate: false });
+  }
+
+  // ---------------------------------------------------------------- CSV
+  function download(ids, file) {
+    const cols = ["time_utc", "mmsi", "name", "lat", "lon", "speed_kn", "course", "heading", "nav_status"];
+    const q = (v) => (/[",\n]/.test(v ?? "") ? `"${String(v).replace(/"/g, '""')}"` : v ?? "");
+    const out = [cols.join(",")];
+    for (const id of ids) {
+      for (const p of tracks.get(id)?.points || []) {
+        out.push([p.t, id, nameOf(ship(id)), p.lat.toFixed(5), p.lon.toFixed(5), p.sog, p.cog, p.heading, p.nav].map(q).join(","));
+      }
+    }
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + lines.join("\n")], { type: "text/csv" }));
-    a.download = `${(s.name || s.mmsi).replace(/[^\w-]+/g, "_")}_konumlar.csv`;
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + out.join("\n") + "\n"], { type: "text/csv" }));
+    a.download = `${file.replace(/[^\w-]+/g, "_")}.csv`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
-  function select(mmsi, pan) {
-    selected = mmsi;
-    const s = ships.find((x) => x.mmsi === mmsi);
-    if (pan && s?.lat != null) map.setView([s.lat, s.lon], Math.max(map.getZoom(), 8));
-    renderMap(); renderList(); renderDetail();
-  }
-
-  function fitAll() {
-    const lls = ships.filter((s) => s.lat != null).map((s) => [s.lat, s.lon]);
-    if (lls.length === 1) map.setView(lls[0], 9);
-    else if (lls.length) map.fitBounds(lls, { padding: [60, 60], maxZoom: 10 });
-  }
-
-  // ---------------------------------------------------------------- data
-  async function load() {
-    const bust = `?t=${Date.now()}`;
+  // ---------------------------------------------------------------- refresh
+  let firstLoad = true, busy = false;
+  async function refresh() {
+    if (busy) return;
+    busy = true;
     try {
-      const [latest, csv] = await Promise.all([
-        fetch(`data/latest.json${bust}`).then((r) => (r.ok ? r.json() : { ships: {} })),
-        fetch(`data/positions.csv${bust}`).then((r) => (r.ok ? r.text() : "")),
-      ]);
-      rows = csv ? parseCsv(csv) : [];
-      const order = latest.order || Object.keys(latest.ships || {});
-      ships = order.map((m) => latest.ships[m]).filter(Boolean).map((s, i) => ({ ...s, color: PALETTE[i % PALETTE.length] }));
-      const upd = toTs(latest.updated);
-      $("status").className = "status " + (upd && Date.now() / 1000 - upd < 3600 ? "live" : "connecting");
-      $("statusText").textContent = upd ? `Son tarama: ${localTime(upd)} (${ago(upd)})` : "Henüz tarama yapılmadı";
-      renderMap(); renderList(); renderDetail();
+      await loadStates();
+      if (selected && !isTracked(selected)) await loadShip(selected);
       if (firstLoad) { fitAll(); firstLoad = false; }
+      render();
+      $("status").className = "status live";
+      $("statusText").textContent = `Canlı. Son yenileme ${new Date().toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" })}`;
     } catch (err) {
       $("status").className = "status error";
-      $("statusText").textContent = "Veri yüklenemedi: " + err.message;
-    }
+      $("statusText").textContent = `Veri alınamadı: ${err.message}`;
+    } finally { busy = false; }
+    // tracks after the positions; what does not fit in the limit comes with the next refresh
+    try {
+      for (const s of [...list]) { await loadTrack(s.mmsi); render(); }
+    } catch (err) { if (!(err instanceof Busy)) console.warn(err); }
   }
 
   // ---------------------------------------------------------------- search
   const TR = { "İ": "I", "I": "I", "ı": "I", "Ş": "S", "ş": "S", "Ğ": "G", "ğ": "G", "Ü": "U", "ü": "U", "Ö": "O", "ö": "O", "Ç": "C", "ç": "C" };
   const norm = (s) => String(s || "").replace(/[İIıŞşĞğÜüÖöÇç]/g, (c) => TR[c]).toUpperCase().replace(/[^A-Z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
-  let directory = null;      // [[mmsi, name, type, imo, callsign], ...]
+  let byMmsi = new Map();    // mmsi -> {r: [mmsi, name, type, imo, callsign], key}
   let dirLoading = null;
+  const PAGE = 30;
+  let limit = PAGE, results = [], searchNo = 0;
 
   function loadDirectory() {
-    if (!dirLoading) {
-      dirLoading = fetch(`data/directory.json?t=${Math.floor(Date.now() / 1800000)}`)
-        .then((r) => (r.ok ? r.json() : []))
-        .catch(() => [])
-        .then((rows) => { directory = rows.map((r) => ({ r, key: norm(r[1]) })); return directory; });
-    }
+    const get = (file) => fetch(`data/${file}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
+    dirLoading ??= Promise.all([get("directory.json"), get("wikidata.json")]).then(([heard, wiki]) => {
+      const imos = new Set(heard.map((r) => r[3]).filter(Boolean));
+      for (const r of heard) byMmsi.set(r[0], { r, key: norm(r[1]) });
+      for (const r of wiki) if (!byMmsi.has(r[0]) && !(r[3] && imos.has(r[3]))) byMmsi.set(r[0], { r, key: norm(r[1]) });
+    });
     return dirLoading;
   }
 
-  function search(q) {
-    const nq = norm(q);
-    if (!nq) return [];
-    const digits = /^\d+$/.test(nq);
-    const tracked = new Set(ships.map((s) => s.mmsi));
-    const hits = [];
-    for (const { r, key } of directory) {
-      let score = -1;
-      if (digits) {
-        if (r[0].startsWith(nq)) score = r[0] === nq ? 0 : 2;
-        else if (r[3] && String(r[3]) === nq) score = 0;
-      } else if (key === nq) score = 0;
-      else if (key.startsWith(nq)) score = 1;
-      else if (key.includes(nq)) score = 2;
-      if (score >= 0) hits.push({ r, score: score - (tracked.has(r[0]) ? 0.5 : 0) });
+  function searchFiles(q) {
+    const hits = [], digits = /^\d+$/.test(q);
+    for (const { r, key } of byMmsi.values()) {
+      if (digits ? String(r[3]) === q || r[0].startsWith(q) : key.includes(q)) hits.push({ mmsi: r[0], rank: key === q ? 0 : key.startsWith(q) ? 1 : 2, key });
     }
-    hits.sort((a, b) => a.score - b.score || a.r[1].localeCompare(b.r[1]));
-    return hits.slice(0, 30).map((h) => h.r);
+    return hits.sort((a, b) => a.rank - b.rank || a.key.localeCompare(b.key)).map((h) => h.mmsi);
   }
 
-  function resultItem(mmsi, name, sub) {
-    const tracked = ships.some((s) => s.mmsi === mmsi);
-    const action = tracked
-      ? `<span class="badge" data-show="${mmsi}">Takipte</span>`
-      : `<a class="btn primary" href="${addUrl(mmsi, name)}" target="_blank" rel="noopener" data-add="${mmsi}">Takibe al</a>`;
-    return `<li class="result"><div class="r-info"><div class="r-name">${esc(name)}</div><div class="r-sub">${esc(sub)}</div></div>${action}</li>`;
+  function renderResults() {
+    const now = Date.now() / 1000;
+    let html = results.slice(0, limit).map((mmsi) => {
+      const s = ship(mmsi);
+      const sub = [shipType(s.type), s.flag ? country(s.flag) : null, `MMSI ${mmsi}`, s.imo ? `IMO ${s.imo}` : null].filter(Boolean).join(" · ");
+      const pos = s.ts ? `<span class="r-pos${now - s.ts > 86400 ? " old" : ""}">${s.near ? `${esc(s.near)}, ` : ""}${ago(s.ts)}</span>` : `<span class="r-pos old">Konumu görmek için dokunun</span>`;
+      const act = s.tracked ? `<span class="badge">Takipte</span>` : `<button class="btn primary" data-track="${mmsi}">Takibe al</button>`;
+      return `<li class="result"><button class="r-info" data-show="${mmsi}"><span class="r-name">${esc(s.name || `MMSI ${mmsi}`)}</span><span class="r-sub">${esc(sub)}</span>${pos}</button>${act}</li>`;
+    }).join("");
+    if (results.length > limit) html += `<li class="result"><button class="btn more" data-more>Daha fazla göster</button></li>`;
+    $("results").innerHTML = html;
   }
 
-  let searchTimer;
   async function runSearch() {
-    const q = $("searchInput").value;
-    const msg = $("searchMsg");
-    const list = $("results");
-    if (!norm(q)) { list.innerHTML = ""; msg.textContent = ""; return; }
-    if (!directory) { msg.textContent = "Gemi rehberi yükleniyor…"; await loadDirectory(); }
-    if (q !== $("searchInput").value) return; // user kept typing
-    const hits = search(q);
-    const nq = norm(q);
-    let html = hits.map((r) => resultItem(r[0], r[1],
-      [shipType(r[2]), `MMSI ${r[0]}`, r[3] ? `IMO ${r[3]}` : null, r[4]].filter(Boolean).join(" · "))).join("");
-    if (/^\d{9}$/.test(nq) && !hits.some((r) => r[0] === nq)) {
-      html = resultItem(nq, `MMSI ${nq}`, "Rehberde yok, MMSI ile ekle") + html;
-    }
-    list.innerHTML = html;
-    if (hits.length) {
-      msg.textContent = hits.length === 30 ? "İlk 30 sonuç gösteriliyor; aramayı daraltın." : "";
-    } else if (!/^\d{9}$/.test(nq)) {
-      msg.innerHTML = `Rehberde bulunamadı (${directory.length.toLocaleString("tr-TR")} gemi içinde). ` +
-        `Rehber her 30 dakikada büyür. MMSI'yi <a href="https://www.vesselfinder.com/vessels?name=${encodeURIComponent(q.trim())}" target="_blank" rel="noopener">VesselFinder</a>'da bulup buraya yazabilirsiniz.`;
-    } else msg.textContent = "";
+    const q = norm($("searchInput").value), no = ++searchNo, msg = $("searchMsg");
+    limit = PAGE; results = [];
+    if (q.length < 2) { renderResults(); msg.textContent = q ? "En az 2 karakter yazın." : ""; return; }
+    msg.textContent = "Aranıyor…";
+    let failed = "";
+    const [live] = await Promise.all([
+      api(`/vessels?kind=vessel&q=${encodeURIComponent(q)}`).catch((err) => { failed = err.message; return null; }),
+      loadDirectory(),
+    ]);
+    if (no !== searchNo) return;         // user kept typing
+    const found = (live?.features || []).map((f) => remember(toState(f)).mmsi);
+    const exact = (m) => (norm(ship(m).name) === q || m === q ? 0 : 1);
+    found.sort((a, b) => exact(a) - exact(b));    // otherwise most recently heard first
+    results = [...new Set([...found, ...searchFiles(q)])];
+    if (/^\d{9}$/.test(q) && !results.includes(q)) results.push(q);
+    renderResults();
+    msg.textContent = failed ? `Canlı arama yapılamadı (${failed}); kayıtlı adlar gösteriliyor.`
+      : results.length ? `${num(results.length)} gemi listelendi. Haritada görmek için gemiye dokunun.`
+      : "Bulunamadı. Adın başını yazmayı ya da 9 haneli MMSI numarasını deneyin.";
   }
 
-  $("searchInput").addEventListener("focus", loadDirectory, { once: true });
-  $("searchInput").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 200); });
-  $("results").addEventListener("click", (ev) => {
-    const show = ev.target.closest("[data-show]");
-    if (show) select(show.dataset.show, true);
-    if (ev.target.closest("[data-add]")) {
-      $("searchMsg").innerHTML = "GitHub'da açılan sayfada sağ üstteki yeşil <strong>Commit changes…</strong> düğmesine, " +
-        "sonra açılan pencerede tekrar <strong>Commit changes</strong>'e basın. Gemi 10 dakika içinde listeye gelir (sayfayı yenileyin).";
+  // ---------------------------------------------------------------- events
+  let searchTimer;
+  $("searchInput").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 400); });
+  document.addEventListener("click", (ev) => {
+    const on = (attr) => ev.target.closest(`[data-${attr}]`)?.dataset[attr];
+    if (on("track")) { track(on("track")); renderResults(); }
+    else if (on("untrack")) { untrack(on("untrack")); renderResults(); }
+    else if (on("csv")) download([on("csv")], `${nameOf(ship(on("csv")))}_konumlar`);
+    else if (on("more") != null) { limit += 100; renderResults(); }
+    else if (on("show")) {
+      select(on("show"), true);
+      if (matchMedia("(max-width: 760px)").matches) window.scrollTo({ top: 0, behavior: "smooth" });
     }
   });
-
-  $("range").addEventListener("change", renderMap);
+  $("worldBtn").addEventListener("click", () => {
+    const show = !map.hasLayer(allShips);
+    if (show) allShips.addTo(map); else allShips.remove();
+    $("worldBtn").setAttribute("aria-pressed", show);
+    $("worldHint").hidden = !show;
+  });
+  $("shareBtn").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(listLink()); $("shareMsg").textContent = "Bağlantı kopyalandı. Öbür cihazda açınca bu gemiler oradaki listeye eklenir."; }
+    catch { prompt("Bu bağlantıyı öbür cihazda açın:", listLink()); }
+  });
+  $("range").addEventListener("change", () => { refresh(); if (selected && !isTracked(selected)) loadTrack(selected).then(render, () => {}); });
   $("fitBtn").addEventListener("click", fitAll);
-  $("detailClose").addEventListener("click", () => { selected = null; renderMap(); renderList(); renderDetail(); });
-  load();
-  setInterval(load, REFRESH_MS);
+  $("downloadAll").addEventListener("click", () => download(list.map((s) => s.mmsi), "gemi-konumlari"));
+  $("detailClose").addEventListener("click", () => { selected = null; render(); });
+
+  allShips.addTo(map);
+  loadList().then(() => { render(); refresh(); });
+  setInterval(() => { if (!document.hidden) { refresh(); if (map.hasLayer(allShips)) allShips.redraw(); } }, REFRESH_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();

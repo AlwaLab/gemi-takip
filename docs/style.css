@@ -237,3 +237,29 @@ dialog .note { font-size: 12.5px; color: var(--muted); }
   color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--panel)); cursor: pointer;
 }
 .detail .actions a.btn { text-decoration: none; }
+button.r-info { border: 0; background: none; padding: 0; text-align: left; cursor: pointer; display: grid; }
+button.r-info:hover .r-name { color: var(--accent); }
+.r-pos { font-size: 12px; color: var(--ok); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.r-pos.old { color: var(--muted); }
+.result .btn.more { width: 100%; }
+.badge { cursor: default; }
+.btn:disabled { opacity: .5; cursor: default; }
+.explore-hint { margin: 0; }
+.explore-hint[hidden] { display: none; }
+.explore-hint { bottom: 64px; }
+.detail { top: 68px; max-height: calc(100% - 130px); }
+.leaflet-control-attribution { background: color-mix(in srgb, var(--panel) 85%, transparent) !important; color: var(--muted); }
+.leaflet-control-attribution a { color: var(--accent); }
+.leaflet-control-scale-line { background: color-mix(in srgb, var(--panel) 70%, transparent); color: var(--text); text-shadow: none; border-color: var(--muted); }
+@media (max-width: 760px) {
+  .explore-hint { display: none; }
+  .detail { top: auto; max-height: 62%; }
+}
+.leaflet-bottom.leaflet-left { margin-bottom: 38px; }
+.explore-hint { bottom: 88px; }
+#map { isolation: isolate; }  /* keeps map controls and credits under the detail box */
+@media (max-width: 760px) {
+  #fitBtn span { display: none; }
+  .leaflet-control-attribution { font-size: 10px; }
+  .leaflet-bottom.leaflet-left { margin-bottom: 46px; }
+}

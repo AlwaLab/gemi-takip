@@ -4,3 +4,5 @@
 __pycache__/
 *.pyc
 .claude/
+docs/data/world.json
+.DS_Store

@@ -2,62 +2,42 @@
 
 ## 👉 [Haritayı aç: alwalab.github.io/gemi-takip](https://alwalab.github.io/gemi-takip/)
 
-Seçtiğiniz gemilerin konumunu her 30 dakikada bir toplayan ve herhangi bir bilgisayardan
-açılabilen bir harita sayfası. Her şey ücretsiz GitHub üzerinde çalışır; bilgisayarınızın açık
-olması gerekmez.
+Gemileri adıyla arayıp haritada gören, seçtiklerini takip eden tek sayfalık bir uygulama.
+Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap ya da anahtar gerekmez.
 
-## Nasıl çalışır
+## Kullanım
 
-1. GitHub Actions her 30 dakikada bir `collector/collect.py` betiğini çalıştırır.
-2. Betik birkaç dakika boyunca aisstream.io'yu dinler ve `ships/` klasöründeki gemilerin
-   konumunu alır.
-3. Konumlar `docs/data/positions.csv` (tüm geçmiş) ve `docs/data/latest.json` (son durum)
-   dosyalarına yazılıp depoya kaydedilir.
-4. Ardından 90 saniye boyunca dünya genelindeki gemi isimlerini dinleyip arama rehberini
-   (`docs/data/directory.json`) büyütür.
-5. GitHub Pages, `docs/` klasörünü `https://KULLANICI.github.io/DEPO/` adresinde yayınlar.
+- **Ara:** gemi adı, MMSI ya da IMO yazın. Sonuca dokununca gemi haritada rotası ve
+  ayrıntılarıyla açılır.
+- **Tüm gemiler:** turuncu noktalar alıcıların duyduğu bütün gemilerdir. Birine dokununca
+  ayrıntısı açılır. Yaklaştıkça daha çok gemi görünür.
+- **Takibe al:** gemi listeye eklenir. Liste o tarayıcıda saklanır.
+- **Listeyi başka cihaza taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
+- **İndir (CSV):** son 24 saat, 7 gün ya da 30 günün konumlarını yarım saat aralıkla indirir.
 
-## Gemi arama ve ekleme
+## Veri kaynağı
 
-Sayfadaki **Gemi ara** kutusuna gemi adı, MMSI veya IMO yazın ve **Takibe al**'a basın.
-GitHub, `ships/<MMSI>.txt` dosyasını hazır doldurulmuş olarak açar; **Commit changes** demeniz
-yeterli. Toplama hemen bir kez çalışır, sonra her 30 dakikada bir devam eder.
+Konumlar, arama ve rotalar [Open Waters AIS](https://openwaters.io/ais/) servisinden canlı okunur
+(eski kaynak aisstream.io 31 Aralık 2026'da kapanıyor).
 
-Takipten çıkarmak için gemiye tıklayıp **Takipten çıkar** deyin (dosya silinir).
-
-Arama rehberi yalnızca kıyı alıcılarının duyduğu gemileri içerir ve zamanla büyür. Gemi
-rehberde yoksa 9 haneli MMSI numarasını arama kutusuna yazarak da ekleyebilirsiniz.
-
-## Kurulum (bir kerelik)
-
-- **GitHub deposu:** herkese açık (public) olmalı. Hem Pages hem sınırsız Actions süresi ücretsiz
-  planda yalnızca açık depolarda var.
-- **Gizli anahtar:** depo → *Settings* → *Secrets and variables* → *Actions* →
-  `AISSTREAM_API_KEY` adıyla aisstream.io anahtarı.
-- **Pages:** depo → *Settings* → *Pages* → *Deploy from a branch* → `main` / `/docs`.
-- **Elle çalıştırma:** depo → *Actions* → *Konum topla* → *Run workflow*.
-
-## Bilinmesi gerekenler
-
-- **Kapsam:** aisstream.io çoğunlukla kıyıdaki alıcılardan beslenir. Açık denizdeki bir gemiden
-  o turda konum gelmeyebilir; sayfada "x saat önce" olarak görünür.
-- **Zamanlama:** GitHub zamanlanmış görevleri birkaç dakika (bazen 15+) geciktirebilir.
-- **Gizlilik:** Depo ve sayfa herkese açıktır; hangi gemileri izlediğiniz görülebilir.
-  API anahtarı gizli kalır.
-- **Sınır:** Bir aisstream.io aboneliğinde en fazla 200 MMSI.
-
-## Yerel uygulama (isteğe bağlı)
-
-Bu bilgisayarda canlı (saniyelik) takip için eski uygulama da duruyor: `start.bat` →
-<http://localhost:8765>. Anahtar `data/config.json` dosyasındadır ve git'e gönderilmez.
+- **Kullanım:** kişisel, ticari olmayan kullanım ücretsizdir. Bir şirketin kendi işi için kullanımı
+  ticari sayılır ve ücretli plan ister ([koşullar](https://openwaters.io/terms/)).
+- **Sınırlar (anahtarsız):** dakikada 120 istek, 12 rota. Sayfa buna göre bekler.
+- **Atıf:** haritanın altındaki kaynak satırı kaldırılmamalı.
+- **Dağıtım:** AISHub koşulları konumların veri dosyası olarak başkasına verilmesini yasaklar. Bu
+  yüzden konumlar depoya yazılmaz; indirdiğiniz CSV'yi yayınlamayın.
+- **Kapsam:** alıcıların çoğu kıyıdadır. Açık denizdeki geminin konumu eski olabilir; sayfa
+  "x saat önce" diye gösterir. Seyir amacıyla kullanılmaz.
 
 ## Dosyalar
 
 ```
-ships/<MMSI>.txt              takip edilen gemiler (içerik: etiket)
-collector/collect.py          30 dakikalık toplama turu
-collector/directory.py        arama rehberi
-.github/workflows/collect.yml GitHub zamanlayıcısı
-docs/                         yayınlanan harita sayfası ve veriler
-server/, static/, start.bat   yerel canlı uygulama
+docs/index.html, viewer.js, style.css   sayfa
+docs/data/ships.json       ilk açılışta gelen takip listesi
+docs/data/directory.json   IMO ve ad içi arama için gemi adları (aisstream döneminden)
+docs/data/wikidata.json    ek gemi adları, Wikidata (CC0); yenilemek için: python -m collector.wikidata
+docs/data/positions.csv, latest.json    eski toplayıcının kayıtları (arşiv, sayfa kullanmaz)
+collector/collect.py, server/, static/, start.bat   aisstream'e bağlı eski araçlar; 31 Aralık'tan sonra çalışmaz
 ```
+
+Kütüphaneler: Leaflet (BSD-2-Clause), @mapbox/vector-tile ve pbf (BSD-3-Clause).
