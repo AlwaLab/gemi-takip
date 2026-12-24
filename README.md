@@ -11,6 +11,9 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   ayrıntılarıyla açılır.
 - **Tüm gemiler:** turuncu noktalar alıcıların duyduğu bütün gemilerdir. Birine dokununca
   ayrıntısı açılır. Yaklaştıkça daha çok gemi görünür.
+- **Yalnız dökme yük (bulk) gemileri:** işaretlenince harita ve arama yalnız bunları gösterir; ad yazılmazsa
+  haritada görünenler listelenir. AIS türü "kargo" der, dökme yük bilgisi Wikidata'dan gelir; orada
+  kayıtlı olmayan dökme yük gemileri "Kargo" görünür.
 - **Ekle / çıkar:** aramada **+ Ekle**, listede **✕**. Yanlış olursa altta çıkan **Geri al**'a basın.
   Liste o tarayıcıda saklanır.
 - **Listeyi başka cihaza taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
@@ -36,6 +39,7 @@ Konumlar, arama ve rotalar [Open Waters AIS](https://openwaters.io/ais/) servisi
 docs/index.html, viewer.js, style.css   sayfa
 docs/data/ships.json       ilk açılışta gelen takip listesi
 docs/data/directory.json   IMO ve ad içi arama için gemi adları (aisstream döneminden)
+docs/data/bulk.json        dökme yük gemileri (MMSI, IMO), Wikidata (CC0); aynı komutla yenilenir
 docs/data/wikidata.json    ek gemi adları, Wikidata (CC0); yenilemek için: python -m collector.wikidata
 docs/data/positions.csv, latest.json    eski toplayıcının kayıtları (arşiv, sayfa kullanmaz)
 collector/collect.py, server/, static/, start.bat   aisstream'e bağlı eski araçlar; 31 Aralık'tan sonra çalışmaz

@@ -280,3 +280,6 @@ button.r-info:hover .r-name { color: var(--accent); }
 @media (max-width: 760px) { .ship .remove { width: 42px; height: 42px; } }
 .detail .actions { margin: 0 0 14px; }
 @media (max-width: 760px) { .toast { width: calc(100vw - 24px); justify-content: space-between; } }
+.check { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13.5px; cursor: pointer; }
+.check input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
+@media (max-width: 760px) { .check { min-height: 40px; } }
