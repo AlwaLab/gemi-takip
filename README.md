@@ -18,8 +18,12 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   gemiye dokununca sayfa onu canlı kaynakta adı ve IMO numarasıyla arar.
 - **Ekle / çıkar:** aramada **+ Ekle**, listede **✕**. Yanlış olursa altta çıkan **Geri al**'a basın.
   Liste o tarayıcıda saklanır.
-- **Listeyi başka cihaza taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
-- **İndir (CSV):** son 24 saat, 7 gün ya da 30 günün konumlarını yarım saat aralıkla indirir.
+- **Limanlar:** arama kutusuna liman adı yazılır ya da haritadaki çapa simgesine dokunulur. Liman kartı, seçilen
+  çevredeki (5, 10, 20 ya da 40 km) gemileri yanaşmış, demirde, duran ve hareketli diye ayırır. **+ Limanı takip et**
+  ile liman listeye girer. "Duran": gemi hareketsizdir ama bağlı mı demirli mi olduğunu bildirmemiştir.
+  Alıcının az olduğu limanlarda liste eksik kalır.
+- **Listeyi taşı:** bir bağlantı kopyalar; öbür cihazda açınca gemiler oraya eklenir.
+- **Konumları indir (CSV):** son 24 saat, 7 gün ya da 30 günün konumlarını yarım saat aralıkla indirir.
 
 ## Veri kaynağı
 
@@ -47,6 +51,7 @@ docs/data/asia.json        Tayvan ve Hong Kong limanlarına uğramış dökme y�
                            Tayvan: Maritime and Port Bureau, MOTC, "國際商港船舶進出港動態資料" 2020-2026, https://data.gov.tw/dataset/99641,
                            Open Government Data License 1.0 (https://data.gov.tw/license). Hong Kong: Marine Department, DATA.GOV.HK
 docs/data/bulk.json        dökme yük gemileri (MMSI, IMO), Wikidata (CC0); aynı komutla yenilenir
+docs/data/ports.json       limanlar (ad, ülke, yer), Wikidata (CC0) ve elle eklenen 4 liman; yenilemek için: python -m collector.ports
 docs/data/wikidata.json    ek gemi adları, Wikidata (CC0); yenilemek için: python -m collector.wikidata
 docs/data/positions.csv, latest.json    eski toplayıcının kayıtları (arşiv, sayfa kullanmaz)
 collector/collect.py, server/, static/, start.bat   aisstream'e bağlı eski araçlar; 31 Aralık'tan sonra çalışmaz

@@ -6,7 +6,7 @@
   <title>Gemi Takip</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 19 21 12 17 5 21Z' fill='%232f7df6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-  <link rel="stylesheet" href="style.css?v=8">
+  <link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
   <div class="layout">
@@ -16,17 +16,15 @@
           <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M12 2 19 21 12 17 5 21Z" fill="currentColor"/></svg>
           <h1>Gemi Takip</h1>
         </div>
+        <div class="status" id="status"><span class="dot"></span><span id="statusText">Yükleniyor…</span></div>
       </header>
 
-      <div class="status" id="status"><span class="dot"></span><span id="statusText">Yükleniyor…</span></div>
-
       <div class="search">
-        <label class="field">
-          <span>Gemi ara</span>
-          <input id="searchInput" type="search" placeholder="Gemi adı, MMSI veya IMO" autocomplete="off" spellcheck="false">
+        <label class="search-box">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" d="M10.5 4a6.5 6.5 0 1 1 0 13 6.5 6.5 0 0 1 0-13Zm5 11.5L20 20"/></svg>
+          <input id="searchInput" type="search" aria-label="Gemi ya da liman ara" placeholder="Gemi ya da liman adı, MMSI, IMO" autocomplete="off" spellcheck="false">
         </label>
-        <fieldset class="filter" id="filter">
-          <legend>Gösterilecek gemiler</legend>
+        <fieldset class="filter" id="filter" aria-label="Gösterilecek gemiler">
           <label><input type="radio" name="filter" value="trade" checked><span>Ticaret</span></label>
           <label><input type="radio" name="filter" value="bulk"><span>Dökme yük</span></label>
           <label><input type="radio" name="filter" value="all"><span>Tümü</span></label>
@@ -35,21 +33,22 @@
         <ul class="results" id="results"></ul>
       </div>
 
-      <div class="list-head"><h2>Takip listesi <span class="count" id="count">0</span></h2></div>
-      <ul class="watchlist" id="watchlist"></ul>
-      <p class="empty" id="emptyMsg" hidden>Takip listesi boş. Yukarıda gemi adını arayıp <strong>+ Ekle</strong>'ye basın.</p>
+      <section class="tracked">
+      <h2>Gemiler (<span id="count">0</span>)</h2>
+      <ul id="watchlist"></ul>
+      <h2 id="portHead" hidden>Limanlar (<span id="portCount">0</span>)</h2>
+      <ul id="portlist"></ul>
+      <p class="empty" id="emptyMsg" hidden>Takip listesi boş. Yukarıda gemi ya da liman adını arayıp <strong>+ Ekle</strong>'ye basın.</p>
+      </section>
 
       <div class="panel-actions">
-        <label class="field">
-          <span>Rota ve indirme süresi (yarım saatte bir konum)</span>
-          <select id="range">
-            <option value="1">Son 24 saat</option>
-            <option value="7" selected>Son 7 gün</option>
-            <option value="30">Son 30 gün</option>
-          </select>
-        </label>
-        <button class="btn" id="downloadAll">Takiptekilerin konumlarını indir (CSV)</button>
-        <button class="btn" id="shareBtn">Listeyi başka cihaza taşı</button>
+        <select id="range" aria-label="Rota ve indirme süresi" title="Haritadaki rota ve indirilen konumlar bu süreyi kapsar (yarım saatte bir konum)">
+          <option value="1">Rota: 24 saat</option>
+          <option value="7" selected>Rota: 7 gün</option>
+          <option value="30">Rota: 30 gün</option>
+        </select>
+        <button class="btn" id="downloadAll" title="Takip listesindeki gemilerin konumlarını CSV olarak indir">Konumları indir</button>
+        <button class="btn" id="shareBtn" title="Listeyi başka cihaza taşımak için bağlantı kopyala">Listeyi taşı</button>
         <p class="search-msg" id="shareMsg"></p>
       </div>
     </aside>
@@ -63,7 +62,7 @@
         </button>
         <button class="btn tool" id="worldBtn" aria-pressed="true" title="Haritadaki gemileri göster ya da gizle">Ticaret gemileri</button>
       </div>
-      <p class="explore-hint" id="worldHint">Gemiler yükleniyor…</p>
+      <div class="legend" id="worldHint">Gemiler yükleniyor…</div>
       <section class="detail" id="detail" hidden aria-live="polite">
         <button class="icon-btn close" id="detailClose" aria-label="Kapat">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4Z"/></svg>
@@ -76,6 +75,6 @@
   <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button class="btn" id="undoBtn">Geri al</button></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-  <script src="viewer.js?v=8"></script>
+  <script src="viewer.js?v=10"></script>
 </body>
 </html>

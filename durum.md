@@ -11,3 +11,7 @@
 **Bilinen sınırlar:** Bu listelerin hiçbirinde olmayan dökme yük gemileri "Kargo" görünür; açık denizde alıcı az olduğundan konumlar günlerce eski kalabilir; ücretsiz kullanım ticari olmayan amaç içindir; Çin kıyısında denemede gemi çıkmadı; anahtarsız dakikada 12 rota.
 
 **Açık konular:** Ana kara Çin için açık liman kaydı bulunamadı; eski aisstream araçları (collector/collect.py, server/, static/) silinsin mi; GitHub'daki AISSTREAM_API_KEY gizli anahtarı artık gereksiz.
+
+**Yayınlandı (24.12.2026):** Yeni arayüz (tam ekran harita, yüzen panel, türe göre renkler) ve limanlar (arama, takip, kimler yanaşmış) `?v=10` ile yayında. Liman listesi: `collector/ports.py` (Wikidata, CC0; 4 liman elle, canlı veriyle doğrulandı) → `docs/data/ports.json`. 
+
+**Sırada (onay bekliyor):** rüzgâr, dalga ve akıntı, önce gemi kartında: Open-Meteo, anahtarsız, ticari olmayan kullanım, CC-BY 4.0 atıf, model verisi.
