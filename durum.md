@@ -3,7 +3,8 @@
 **Son iş (2026-12-24):** sayfa Open Waters AIS kaynağına geçirildi.
 
 - aisstream.io 31 Aralık 2026'da kapanıyor (sitesinde ve sahibinin açıklamasında yazıyor); 24 Aralık'ta yalnız Kuzey Avrupa verisi geliyordu.
-- Arama, konum, rota ve "Tüm gemiler" katmanı tarayıcıdan canlı okunuyor; toplayıcı ve GitHub zamanlayıcısı kalktı.
+- Süzgeç: Ticaret (açılışta; kargo, tanker, dökme yük), Dökme yük, Tümü. Tür göndermeyen gemi IMO'su varsa ya da 100 m'den uzunsa ticaret sayılır.
+- Arama, konum, rota ve haritadaki gemiler katmanı tarayıcıdan canlı okunuyor; toplayıcı ve GitHub zamanlayıcısı kalktı.
 - Takip listesi tarayıcıda duruyor, bağlantıyla başka cihaza taşınıyor. Ekleme (+ Ekle) ve silme (✕) tek tık, Geri al var. Sayfa değişince index.html içindeki `?v=` sayısı artırılır.
 - Dökme yük süzgeci var: `docs/data/bulk.json` (Wikidata, 4,964 kayıt) ve `docs/data/emsa.json` (EMSA THETIS-MRV 2018-2025, 8,451 kayıt) ve `docs/data/usa.json` (ABD liman kayıtları 2018-2023, 709 kayıt) ve `docs/data/asia.json` (Tayvan 2020-2026, Hong Kong son iki yılın haftalık listeleri, 4,699 kayıt, 698'i yeni); birlikte 12,586 farklı IMO. Tayvan MMSI de verir, yalnız 2025 ve sonrası kullanılır: 80 gemilik örnekte yenilerin bulunan 35'i de doğruydu, eskilerin 22'sinden 1'i başka gemiydi. EMSA'da MMSI yok: 5,842 geminin numarası eldeki dosyalardan, bir kısmınınki Tayvan'dan geliyor, kalanı dokununca adıyla aranıyor (16 gemilik örnekte 11'i bulundu). Haritada 24 saate kadar eski hareketli gemiler de çizilir, 6 saatten eskisi soluktur.
 

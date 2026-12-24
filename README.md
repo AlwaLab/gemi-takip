@@ -9,9 +9,10 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
 
 - **Ara:** gemi adı, MMSI ya da IMO yazın. Sonuca dokununca gemi haritada rotası ve
   ayrıntılarıyla açılır.
-- **Tüm gemiler:** turuncu noktalar alıcıların duyduğu bütün gemilerdir. Birine dokununca
-  ayrıntısı açılır. Yaklaştıkça daha çok gemi görünür.
-- **Yalnız dökme yük (bulk) gemileri:** işaretlenince harita ve arama yalnız bunları gösterir; ad yazılmazsa
+- **Gösterilecek gemiler:** açılışta **Ticaret** seçilidir: harita ve arama kargo, tanker ve dökme yük gemilerini
+  gösterir. Yelkenli, yat, yolcu gemisi, balıkçı ve römorkörler için **Tümü** seçilir. Seçim tarayıcıda hatırlanır.
+  MMSI ya da IMO numarası tam yazılırsa gemi türüne bakılmadan bulunur. Haritada bir noktaya dokununca ayrıntısı açılır.
+- **Dökme yük:** harita ve arama yalnız dökme yük gemilerini gösterir; ad yazılmazsa
   haritada görünenler listelenir. AIS türü "kargo" der, dökme yük bilgisi AB emisyon raporlarından
   (EMSA THETIS-MRV), ABD (USACE), Tayvan ve Hong Kong liman kayıtlarından ve Wikidata'dan gelir; hiçbirinde olmayanlar "Kargo" görünür. MMSI'si bilinmeyen
   gemiye dokununca sayfa onu canlı kaynakta adı ve IMO numarasıyla arar.

@@ -6,7 +6,7 @@
   <title>Gemi Takip</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2 19 21 12 17 5 21Z' fill='%232f7df6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="layout">
@@ -25,7 +25,12 @@
           <span>Gemi ara</span>
           <input id="searchInput" type="search" placeholder="Gemi adı, MMSI veya IMO" autocomplete="off" spellcheck="false">
         </label>
-        <label class="check"><input type="checkbox" id="bulkOnly"> Yalnız dökme yük (bulk) gemileri</label>
+        <fieldset class="filter" id="filter">
+          <legend>Gösterilecek gemiler</legend>
+          <label><input type="radio" name="filter" value="trade" checked><span>Ticaret</span></label>
+          <label><input type="radio" name="filter" value="bulk"><span>Dökme yük</span></label>
+          <label><input type="radio" name="filter" value="all"><span>Tümü</span></label>
+        </fieldset>
         <p class="search-msg" id="searchMsg"></p>
         <ul class="results" id="results"></ul>
       </div>
@@ -56,9 +61,9 @@
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M4 4h6v2H6v4H4V4Zm10 0h6v6h-2V6h-4V4ZM4 14h2v4h4v2H4v-6Zm14 0h2v6h-6v-2h4v-4Z"/></svg>
           <span>Takip ettiklerim</span>
         </button>
-        <button class="btn tool" id="worldBtn" aria-pressed="true" title="Bütün gemileri göster ya da gizle">Tüm gemiler</button>
+        <button class="btn tool" id="worldBtn" aria-pressed="true" title="Haritadaki gemileri göster ya da gizle">Ticaret gemileri</button>
       </div>
-      <p class="explore-hint" id="worldHint">Tüm gemiler yükleniyor…</p>
+      <p class="explore-hint" id="worldHint">Gemiler yükleniyor…</p>
       <section class="detail" id="detail" hidden aria-live="polite">
         <button class="icon-btn close" id="detailClose" aria-label="Kapat">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="m6.4 5 5.6 5.6L17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4Z"/></svg>
@@ -71,6 +76,6 @@
   <div class="toast" id="toast" role="status" hidden><span id="toastText"></span><button class="btn" id="undoBtn">Geri al</button></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
-  <script src="viewer.js?v=7"></script>
+  <script src="viewer.js?v=8"></script>
 </body>
 </html>

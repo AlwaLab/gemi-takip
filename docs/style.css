@@ -280,6 +280,14 @@ button.r-info:hover .r-name { color: var(--accent); }
 @media (max-width: 760px) { .ship .remove { width: 42px; height: 42px; } }
 .detail .actions { margin: 0 0 14px; }
 @media (max-width: 760px) { .toast { width: calc(100vw - 24px); justify-content: space-between; } }
-.check { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 13.5px; cursor: pointer; }
-.check input { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); }
-@media (max-width: 760px) { .check { min-height: 40px; } }
+.filter { display: flex; margin: 10px 0 0; padding: 0; border: 0; }
+.filter legend { padding: 0; margin-bottom: 5px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.filter label { flex: 1; cursor: pointer; }
+.filter input { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; opacity: 0; }
+.filter span { display: flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 6px; border: 1px solid var(--border); font-size: 13.5px; white-space: nowrap; }
+.filter label + label span { border-left: 0; }
+.filter label:first-of-type span { border-radius: 8px 0 0 8px; }
+.filter label:last-of-type span { border-radius: 0 8px 8px 0; }
+.filter input:checked + span { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.filter input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 760px) { .filter span { min-height: 42px; } }
