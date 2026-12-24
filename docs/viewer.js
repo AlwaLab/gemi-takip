@@ -49,8 +49,10 @@
   const isTracked = (mmsi) => list.some((s) => s.mmsi === mmsi);
 
   async function loadList() {
-    try { list = JSON.parse(localStorage.getItem("gemiler")); } catch { list = null; }
-    if (!Array.isArray(list)) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem("gemiler")); } catch { /* damaged: start over */ }
+    if (Array.isArray(saved)) list = saved;
+    else {
       list = await fetch("data/ships.json").then((r) => (r.ok ? r.json() : [])).catch(() => []);
     }
     const m = location.hash.match(/^#g=(.+)/);
@@ -399,7 +401,7 @@
   }
 
   // ---------------------------------------------------------------- refresh
-  let firstLoad = true, busy = false;
+  let firstLoad = true, busy = true;   // busy until the watch list is loaded
   async function refresh() {
     if (busy) return;
     busy = true;
@@ -511,7 +513,8 @@
   $("detailClose").addEventListener("click", () => { selected = null; render(); });
 
   allShips.addTo(map);
-  loadList().then(() => { render(); refresh(); });
+  new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($("map"));
+  loadList().then(() => { busy = false; render(); refresh(); });
   setInterval(() => { if (!document.hidden) { refresh(); if (map.hasLayer(allShips)) allShips.redraw(); } }, REFRESH_MS);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();
