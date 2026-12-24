@@ -13,7 +13,7 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
   ayrıntısı açılır. Yaklaştıkça daha çok gemi görünür.
 - **Yalnız dökme yük (bulk) gemileri:** işaretlenince harita ve arama yalnız bunları gösterir; ad yazılmazsa
   haritada görünenler listelenir. AIS türü "kargo" der, dökme yük bilgisi AB emisyon raporlarından
-  (EMSA THETIS-MRV), ABD liman kayıtlarından (USACE) ve Wikidata'dan gelir; hiçbirinde olmayanlar "Kargo" görünür. MMSI'si bilinmeyen
+  (EMSA THETIS-MRV), ABD (USACE), Tayvan ve Hong Kong liman kayıtlarından ve Wikidata'dan gelir; hiçbirinde olmayanlar "Kargo" görünür. MMSI'si bilinmeyen
   gemiye dokununca sayfa onu canlı kaynakta adı ve IMO numarasıyla arar.
 - **Ekle / çıkar:** aramada **+ Ekle**, listede **✕**. Yanlış olursa altta çıkan **Geri al**'a basın.
   Liste o tarayıcıda saklanır.
@@ -42,6 +42,9 @@ docs/data/ships.json       ilk açılışta gelen takip listesi
 docs/data/directory.json   IMO ve ad içi arama için gemi adları (aisstream döneminden)
 docs/data/emsa.json        dökme yük gemileri (IMO, ad, son yıl), kaynak: EMSA THETIS-MRV; yenilemek için: python -m collector.emsa (openpyxl ister)
 docs/data/usa.json         ABD limanlarına uğramış, EMSA'da olmayan dökme yük gemileri, kaynak: USACE (kamu malı); yenilemek için: python -m collector.us_ports
+docs/data/asia.json        Tayvan ve Hong Kong limanlarına uğramış dökme yük gemileri; yenilemek için: python -m collector.asia_ports
+                           Tayvan: Maritime and Port Bureau, MOTC, "國際商港船舶進出港動態資料" 2020-2026, https://data.gov.tw/dataset/99641,
+                           Open Government Data License 1.0 (https://data.gov.tw/license). Hong Kong: Marine Department, DATA.GOV.HK
 docs/data/bulk.json        dökme yük gemileri (MMSI, IMO), Wikidata (CC0); aynı komutla yenilenir
 docs/data/wikidata.json    ek gemi adları, Wikidata (CC0); yenilemek için: python -m collector.wikidata
 docs/data/positions.csv, latest.json    eski toplayıcının kayıtları (arşiv, sayfa kullanmaz)

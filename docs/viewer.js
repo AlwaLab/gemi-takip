@@ -3,8 +3,8 @@
    Open Waters AIS API (https://openwaters.io/api/ais/), called by the browser.
    data/directory.json and data/wikidata.json only help the search: they find
    ships by IMO number or by a word inside the name, which the API does not.
-   data/bulk.json, data/emsa.json and data/usa.json say which ships are bulk carriers: AIS itself
-   only says "cargo". The last two have no MMSI; such a ship goes by the id "imo1234567"
+   data/bulk.json, emsa.json, usa.json and asia.json say which ships are bulk carriers: AIS itself
+   only says "cargo". A ship without an MMSI in any file goes by the id "imo1234567"
    until lookup() finds it in the live source.
    Positions are never stored in the repository: the source terms forbid
    passing them on as data files. */
@@ -204,7 +204,7 @@
   map.attributionControl.addAttribution('Gemi verisi: <a href="https://openwaters.io/ais/#license">Open Waters AIS</a>, ' +
     '<a href="https://www.aishub.net">AISHub contributors</a>, <a href="https://www.barentswatch.no">BarentsWatch / Kystverket (NLOD)</a>, ' +
     '<a href="https://www.digitraffic.fi">Fintraffic (CC BY 4.0)</a>. ' +
-    'Dökme yük listesi: <a href="https://mrv.emsa.europa.eu/#public/emission-report">EMSA THETIS-MRV</a>, USACE, Wikidata');
+    'Dökme yük listesi: <a href="https://mrv.emsa.europa.eu/#public/emission-report">EMSA THETIS-MRV</a>, USACE, data.gov.tw, DATA.GOV.HK, Wikidata');
 
   // Every ship, from the source's vector tiles
   const AllShips = L.GridLayer.extend({
@@ -539,9 +539,14 @@
       const byImo = new Map();
       for (const [m, { r }] of byMmsi) if (r[3]) byImo.set(r[3], m);
       for (const s of states.values()) if (s.imo) byImo.set(s.imo, s.mmsi);
-      for (const [imo, name, year] of eu) {
+      for (const [imo, name, year, mmsi] of eu) {
         const m = byImo.get(imo), d = byMmsi.get(m), key = norm(name);
-        if (!m) byMmsi.set(`imo${imo}`, { r: [`imo${imo}`, name, null, imo, null], key });
+        if (!m) {
+          const same = mmsi && byMmsi.get(mmsi);
+          if (same && !same.r[3] && same.key === key) { same.r[3] = imo; continue; }   // known, but without its IMO
+          const id = mmsi && !same ? mmsi : `imo${imo}`;
+          byMmsi.set(id, { r: [id, name, null, imo, null], key });
+        }
         else if (!d) byMmsi.set(m, { r: [m, name, null, imo, null], key });
         else if (!d.key.split("|").includes(key)) {      // renamed: both names can be searched
           d.key += `|${key}`;
@@ -554,10 +559,18 @@
   }
 
   const getRows = (file) => fetch(`data/${file}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  const listed = Promise.all([getRows("emsa.json"), getRows("usa.json")]).then((lists) => lists.flat());
+  // Port and emission lists, one row per ship under its latest name: [imo, name, year, mmsi or null]
+  const listed = Promise.all(["emsa.json", "usa.json", "asia.json"].map(getRows)).then((lists) => {
+    const ships = new Map();
+    for (const [imo, name, year, mmsi = null] of lists.flat()) {
+      const old = ships.get(imo);
+      ships.set(imo, !old ? [imo, name, year, mmsi] : year > old[2] ? [imo, name, year, mmsi || old[3]] : [...old.slice(0, 3), old[3] || mmsi]);
+    }
+    return [...ships.values()];
+  });
   const loadBulk = () => Promise.all([getRows("bulk.json"), listed]).then(([rows, eu]) => {
     for (const [mmsi, imo] of rows) { bulkMmsi.set(mmsi, imo); if (imo) bulkImo.add(imo); }
-    for (const [imo, name] of eu) { bulkImo.add(imo); bulkNames.add(norm(name)); }
+    for (const [imo, name, , mmsi] of eu) { bulkImo.add(imo); bulkNames.add(norm(name)); if (mmsi) bulkMmsi.set(mmsi, imo); }
   });
 
   function searchFiles(q) {
