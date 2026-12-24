@@ -9,10 +9,14 @@ Bilgisayarda ve telefonda, herhangi bir tarayıcıda açılır. Kurulum, hesap y
 
 - **Ara:** gemi adı, MMSI ya da IMO yazın. Sonuca dokununca gemi haritada rotası ve
   ayrıntılarıyla açılır.
-- **Gösterilecek gemiler:** açılışta **Ticaret** seçilidir: harita ve arama kargo, tanker ve dökme yük gemilerini
-  gösterir. Yelkenli, yat, yolcu gemisi, balıkçı ve römorkörler için **Tümü** seçilir. Seçim tarayıcıda hatırlanır.
-  MMSI ya da IMO numarası tam yazılırsa gemi türüne bakılmadan bulunur. Haritada bir noktaya dokununca ayrıntısı açılır.
-- **Dökme yük:** harita ve arama yalnız dökme yük gemilerini gösterir; ad yazılmazsa
+- **Filtre:** haritada neyin görüneceği buradan tek tek açılıp kapanır. **Takip ettiklerim** ayrı bir seçenektir; öbür
+  gemiler türlerine göre açılır (açılışta dökme yük, kargo ve tanker). Bütün türler kapalıyken haritada yalnız takip
+  ettikleriniz kalır. Aramada kapalı türler de tek düğmeyle gösterilir. Seçim tarayıcıda hatırlanır. MMSI ya da IMO
+  numarası tam yazılırsa gemi türüne bakılmadan bulunur. Haritada bir noktaya dokununca ayrıntısı açılır.
+- **Doğa olayları (Filtre içinde):** fırtınalar ve buzdağları (NASA EONET), son 7 günün 6 ve üstü ya da tsunami bilgisi
+  yayımlanmış depremleri (USGS), denizde rüzgâr, dalga ve akıntı okları (Open-Meteo). Fırtına açıkken 500 km'den yakındaki
+  gemilere uyarı yazılır. 28 knot ve üstü rüzgâr ile 4 m ve üstü dalga renkle ayrılır. Seyir kararı için kullanılmaz.
+- **Yalnız dökme yük açıkken:** harita ve arama yalnız dökme yük gemilerini gösterir; ad yazılmazsa
   haritada görünenler listelenir. AIS türü "kargo" der, dökme yük bilgisi AB emisyon raporlarından
   (EMSA THETIS-MRV), ABD (USACE), Tayvan ve Hong Kong liman kayıtlarından ve Wikidata'dan gelir; hiçbirinde olmayanlar "Kargo" görünür. MMSI'si bilinmeyen
   gemiye dokununca sayfa onu canlı kaynakta adı ve IMO numarasıyla arar.

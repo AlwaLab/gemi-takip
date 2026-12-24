@@ -42,20 +42,29 @@
     // map tiles carry no IMO number: a big cargo ship with the name of a listed bulk carrier
     return !imo && type >= 70 && type < 80 && length >= 100 && bulkNames.has(norm(name));
   }
-  // Merchant ships: cargo, tanker and bulk. A ship that sends no type counts when it has an IMO number or is large.
-  const isTrade = (s) => (s.type ? s.type >= 70 && s.type < 90 : Boolean(s.imo) || s.length >= 100) || isBulk(s);
-  // One colour per ship type, the same on the map, in the lists and in the legend
-  const KINDS = { bulk: "Dökme yük", cargo: "Kargo", tanker: "Tanker", passenger: "Yolcu", other: "Diğer" };
-  const FILTERS = {
-    trade: { kinds: ["bulk", "cargo", "tanker"], test: isTrade, label: "Ticaret gemileri" },
-    bulk: { kinds: ["bulk"], test: isBulk, label: "Dökme yük gemileri" },
-    all: { kinds: Object.keys(KINDS), test: () => true, label: "Tüm gemiler" },
-  };
-  let filter = localStorage.getItem("suzgec");
-  if (!Object.hasOwn(FILTERS, filter)) filter = "trade";
+  // Ship types that can be switched on and off, one colour each, the same on the map and in the lists
+  const KINDS = { bulk: "Dökme yük", cargo: "Kargo", tanker: "Tanker", passenger: "Yolcu", sail: "Yelkenli ve yat", fishing: "Balıkçı", other: "Römorkör ve diğer" };
+  const TRADE = ["bulk", "cargo", "tanker"];
+  const kindKey = (s) => (isBulk(s) ? "bulk" : s.type === 30 ? "fishing" : s.type === 36 || s.type === 37 ? "sail"
+    : { 6: "passenger", 7: "cargo", 8: "tanker" }[Math.floor(s.type / 10)] || "other");
+  // What the Filtre menu has switched on: ship types, "mine", "ports" and the layers in NATURE
+  const NATURE = { storm: "Fırtınalar", wind: "Rüzgâr", wave: "Dalga", current: "Akıntı", quake: "Deprem ve tsunami", ice: "Buzdağları" };
+  const SWITCHES = ["mine", "ports", ...Object.keys(KINDS), ...Object.keys(NATURE)];
+  const shown = new Set(["mine", "ports", "storm", ...TRADE]);
+  try {
+    const saved = JSON.parse(localStorage.getItem("filtre")), old = localStorage.getItem("suzgec");   // suzgec: the choice made before this menu
+    if (Array.isArray(saved)) { shown.clear(); saved.filter((k) => SWITCHES.includes(k)).forEach((k) => shown.add(k)); }
+    else if (old === "bulk") { shown.delete("cargo"); shown.delete("tanker"); }
+    else if (old === "all") Object.keys(KINDS).forEach((k) => shown.add(k));
+  } catch { /* damaged: the defaults */ }
+  const kindsOn = () => Object.keys(KINDS).filter((k) => shown.has(k));
+  const tradeOnly = () => { const on = kindsOn(); return on.length > 0 && on.every((k) => TRADE.includes(k)); };
+  // A large ship that sends no type counts as a merchant ship
+  const passes = (s) => shown.has(kindKey(s)) || (!s.type && (Boolean(s.imo) || s.length >= 100) && TRADE.some((k) => shown.has(k)));
+  const inLists = (s) => passes(s) || !kindsOn().length;       // with every type off, lists show all of them
   const css = getComputedStyle(document.documentElement);
   const COLORS = Object.fromEntries(Object.keys(KINDS).map((k) => [k, css.getPropertyValue(`--${k}`).trim()]));
-  const colorOf = (s) => COLORS[isBulk(s) ? "bulk" : { 6: "passenger", 7: "cargo", 8: "tanker" }[Math.floor(s.type / 10)] || "other"];
+  const colorOf = (s) => COLORS[kindKey(s)];
   const kindTag = (s, text) => `<span class="kind" style="--c:${colorOf(s)}">${esc(text)}</span>`;
   const kindOf = (s) => (isBulk(s) ? "Dökme yük" : shipType(s.type));
   const shipType = (t) => (SHIP_TYPES.find(([a, b]) => t >= a && t <= b) || [])[2] || null;
@@ -110,8 +119,8 @@
   function changeList(next, text, nextPorts = portList) {
     const before = list, portsBefore = portList;
     list = next; portList = nextPorts;
-    saveList(); render(); renderResults();
-    toast(text, () => { list = before; portList = portsBefore; saveList(); render(); renderResults(); refresh(); });
+    saveList(); render(); renderResults(); repaint();
+    toast(text, () => { list = before; portList = portsBefore; saveList(); render(); renderResults(); repaint(); refresh(); });
   }
   function track(mmsi) {
     if (isTracked(mmsi)) return;
@@ -224,14 +233,14 @@
 
   // Ships in a circle around the port. Those lying still are kept by the source for 7 days, moving ones for 30 minutes.
   async function loadPort(id) {
-    const p = ports.get(id), km = kmOf(id), all = filter === "all", old = portShips.get(id);
+    const p = ports.get(id), km = kmOf(id), all = !tradeOnly(), old = portShips.get(id);
     if (!p || (old && !old.error && old.km === km && old.all === all && Date.now() - old.at < 60e3)) return;
     const dLat = km / 111.2, dLon = dLat / Math.cos(p.lat * Math.PI / 180);
     const box = [p.lat - dLat, Math.max(-180, p.lon - dLon), p.lat + dLat, Math.min(180, p.lon + dLon)].map((v) => v.toFixed(4));
     let d;
     try { d = await api(`/vessels?kind=vessel&bbox=${box}${all ? "" : "&type=0,70-89"}`, "list"); }
     catch (err) { if (!old || old.error) portShips.set(id, { error: err.message }); throw err; }
-    if (km !== kmOf(id) || all !== (filter === "all")) return;      // changed meanwhile: a newer request is on its way
+    if (km !== kmOf(id) || all === tradeOnly()) return;      // changed meanwhile: a newer request is on its way
     const near = (d?.features || []).filter((f) => map.distance([p.lat, p.lon], [f.geometry.coordinates[1], f.geometry.coordinates[0]]) <= km * 1000);
     portShips.set(id, { at: Date.now(), all, km, ids: near.map((f) => remember(toState(f)).mmsi), cut: d?.truncated });
   }
@@ -247,7 +256,7 @@
     const d = portShips.get(id);
     if (!d?.ids) return null;
     const g = { moored: [], anchor: [], still: [], moving: [] };
-    for (const m of d.ids) { const s = ship(m); if (FILTERS[filter].test(s)) g[lying(s)].push(s); }
+    for (const m of d.ids) { const s = ship(m); if (inLists(s)) g[lying(s)].push(s); }
     for (const k in g) g[k].sort((a, b) => nameOf(a).localeCompare(nameOf(b), "tr"));
     return g;
   }
@@ -330,7 +339,8 @@
       return tile;
     },
   });
-  const drawn = (s) => FILTERS[filter].test(s);
+  const repaint = () => { for (const { el } of Object.values(allShips._tiles || {})) if (el.ships) paint(el); };
+  const drawn = (s) => passes(s) && !isTracked(s.mmsi);      // tracked ships have a marker of their own
   function paint(tile) {
     const ctx = tile.getContext("2d");
     ctx.clearRect(0, 0, tile.width, tile.height);
@@ -358,11 +368,14 @@
   const allShips = new AllShips({ maxNativeZoom: 14, maxZoom: 19, noWrap: false, updateWhenZooming: false, zIndex: 5 });
   allShips.on("tileerror", () => { $("worldHint").textContent = "Haritadaki gemiler şu an yüklenemiyor."; });
   function hint() {
-    $("worldHint").innerHTML = FILTERS[filter].kinds.map((k) => `<span class="kind" style="--c:${COLORS[k]}">${KINDS[k]}</span>`).join("") +
-      `<span class="old">Soluk: ${FADE_H} saatten eski</span>`;
+    const on = kindsOn(), flows = ["wind", "wave", "current"].filter((k) => shown.has(k));
+    $("worldHint").innerHTML = on.map((k) => `<span class="kind" style="--c:${COLORS[k]}">${KINDS[k]}</span>`).join("") +
+      (on.length ? `<span class="old">Soluk: ${FADE_H} saatten eski</span>` : "") +
+      flows.map((k) => `<span class="flow ${k}">${ARROW(90)}${NATURE[k]} (${k === "wave" ? "m" : "knot"})</span>`).join("");
+    $("worldHint").hidden = !on.length && !flows.length;
   }
   allShips.on("load", () => { hint(); showNear(); });
-  map.on("moveend", () => { showNear(); drawPorts(); });
+  map.on("moveend", () => { showNear(); drawPorts(); drawFlows(); });
 
   // Ports: the followed ones always, the others when the map is close enough
   const portLayer = L.layerGroup().addTo(map), portMarks = new Map();
@@ -373,6 +386,7 @@
     const place = (p, on) => { want.set(p.id, on); taken.push(map.project([p.lat, p.lon], z)); };
     for (const p of ports.values()) if (p.id === port || isFollowed(p.id)) place(p, true);
     for (const p of ports.values()) {       // the main ports come first in the file; no icon on top of another
+      if (!shown.has("ports")) break;
       if (want.has(p.id) || z < (p.main ? 7 : 11) || !b.contains([p.lat, p.lon])) continue;
       const at = map.project([p.lat, p.lon], z);
       if (taken.every((t) => at.distanceTo(t) > 44)) place(p, false);
@@ -428,7 +442,7 @@
 
   const layerMenu = L.control.layers(
     { "Sade harita": baseMap, "Ayrıntılı harita": osm, "Okyanus": ocean, "Uydu görüntüsü": satellite },
-    { "Limanlar": portLayer, "Deniz işaretleri": seamarks }, { position: "bottomright" },
+    { "Deniz işaretleri": seamarks }, { position: "bottomright" },
   );
   L.control.scale({ imperial: false, position: "bottomright" }).addTo(map);
   L.control.zoom({ position: "bottomright" }).addTo(map);
@@ -507,6 +521,7 @@
         <div class="ship-info">
           <div class="name">${esc(nameOf(s))}</div>
           <div class="sub">${esc(s.destination ? `→ ${s.destination}` : NAV_STATUS[s.nav] || kindOf(s) || `MMSI ${mmsi}`)}</div>
+          ${stormNear(s) ? `<div class="sub stale">⚠ ${esc(stormNear(s))}</div>` : ""}
         </div>
         <div class="meta">
           ${s.sog != null && s.ts ? `<div class="spd">${fmt(s.sog)} kn</div>` : ""}
@@ -517,12 +532,12 @@
   }
 
   function renderMap() {
-    const shown = new Set(list.map((s) => s.mmsi));
-    if (selected) shown.add(selected);
+    const show = new Set(shown.has("mine") ? list.map((s) => s.mmsi) : []);
+    if (selected) show.add(selected);
     for (const [m, layer] of [...markers, ...lines]) {
-      if (!shown.has(m)) { map.removeLayer(layer); markers.delete(m); lines.delete(m); }
+      if (!show.has(m)) { map.removeLayer(layer); markers.delete(m); lines.delete(m); }
     }
-    for (const mmsi of shown) {
+    for (const mmsi of show) {
       const s = ship(mmsi), big = selected === mmsi;
       const pts = (tracks.get(mmsi)?.points || []).map((p) => [p.lat, p.lon]);
       if (pts.length && s.lat != null) pts.push([s.lat, s.lon]);
@@ -600,20 +615,143 @@
     if (s.lat == null) return "";
     const { wind = {}, sea = {}, done, error } = weatherAt(s);
     // the arrow points where it goes; wind and waves are named by where they come from, a current by where it goes
-    const cell = (title, value, unit, deg, names) => {
+    const cell = (title, value, unit, deg, names, hard = Infinity) => {
       const towards = names === FROM ? deg + 180 : deg;
-      return `<div><dt>${title}</dt><dd>${value == null ? "—" : `${fmt(value)} <small>${unit}</small>`}</dd>${
-        value == null || deg == null ? "" : `<span class="dir"><svg viewBox="-6 -6 12 12" width="11" height="11" aria-hidden="true"><path transform="rotate(${towards})" d="M0-5 4 4 0 2-4 4Z" fill="currentColor"/></svg>${names[Math.round(deg / 45) % 8]}</span>`}</div>`;
+      return `<div><dt>${title}</dt><dd${value >= hard ? ' class="stale"' : ""}>${value == null ? "—" : `${fmt(value)} <small>${unit}</small>`}</dd>${
+        value == null || deg == null ? "" : `<span class="dir">${ARROW(towards)}${names[Math.round(deg / 45) % 8]}</span>`}</div>`;
     };
     const flow = sea.ocean_current_velocity;                                     // km/h
     const note = !done && !wind.time ? "Hava ve deniz durumu yükleniyor…"
       : !wind.time && !sea.time ? "Hava ve deniz durumu şu an alınamadı."
       : `${wind.wind_gusts_10m != null ? `Hamle ${fmt(wind.wind_gusts_10m)} knot. ` : ""}${error ? "Bir bölümü alınamadı. " : sea.wave_height == null ? "Bu noktada dalga verisi yok. " : ""}Son konumdaki güncel model tahmini, `;
-    return `<h4>Hava ve deniz</h4><dl class="stats sea-now">
-        ${cell("Rüzgâr", wind.wind_speed_10m, "knot", wind.wind_direction_10m, FROM)}
-        ${cell("Dalga", sea.wave_height, "m", sea.wave_direction, FROM)}
+    const storm = stormNear(s);
+    return `<h4>Hava ve deniz</h4>${storm ? `<p class="alert">⚠ ${esc(storm)}</p>` : ""}<dl class="stats sea-now">
+        ${cell("Rüzgâr", wind.wind_speed_10m, "knot", wind.wind_direction_10m, FROM, HARD.wind)}
+        ${cell("Dalga", sea.wave_height, "m", sea.wave_direction, FROM, HARD.wave)}
         ${cell("Akıntı", flow == null ? null : flow / 1.852, "knot", sea.ocean_current_direction, TO)}
       </dl><p class="src">${note}${note.endsWith(", ") ? '<a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0).' : ""}</p>`;
+  }
+
+  // ---------------------------------------------------------------- nature
+  const ARROW = (deg) => `<svg viewBox="-6 -6 12 12" width="11" height="11" aria-hidden="true"><path transform="rotate(${deg})" d="M0-5 4 4 0 2-4 4Z" fill="currentColor"/></svg>`;
+  const HARD = { wind: 28, wave: 4 };              // from here on marked as hard weather: Beaufort 7 (knot), "very rough" sea (m)
+  const STORM_KM = 500;                            // a ship this close to a storm gets a warning
+  const events = { storm: [], quake: [], ice: [] }, eventAt = {}, eventLayer = L.layerGroup().addTo(map);
+  const seaEvents = "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&category=";
+  const recent = (days) => (e) => Date.now() / 1000 - e.ts < days * 86400;
+  const stormName = (t) => t.replace(/^Tropical Cyclone/, "Tropikal siklon").replace(/^Tropical Storm/, "Tropikal fırtına").replace(/^(Super )?Typhoon/, "Tayfun").replace(/^Hurricane/, "Kasırga");
+  const eonet = (rows, name) => rows.events.filter((e) => e.geometry.at(-1)?.type === "Point").map((e) => {
+    const g = e.geometry.at(-1);
+    return { name: name(e.title), lat: g.coordinates[1], lon: g.coordinates[0], ts: Date.parse(g.date) / 1000, size: g.magnitudeValue, unit: g.magnitudeUnit,
+             path: e.geometry.filter((x) => x.type === "Point").map((x) => [x.coordinates[1], x.coordinates[0]]) };
+  });
+  const SOURCES = {
+    storm: [`${seaEvents}severeStorms`, (d) => eonet(d, stormName).filter(recent(4))],
+    ice: [`${seaEvents}seaLakeIce`, (d) => eonet(d, (t) => t.replace(/^Iceberg/, "Buzdağı")).filter(recent(60))],
+    quake: ["https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson", (d) => d.features.filter((f) => f.properties.mag >= 6 || f.properties.tsunami)
+      .map((f) => ({ name: `Deprem ${fmt(f.properties.mag)}`, place: f.properties.place, tsunami: f.properties.tsunami, mag: f.properties.mag, lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], ts: f.properties.time / 1000 }))],
+  };
+  async function loadEvents() {
+    await Promise.all(Object.entries(SOURCES).map(async ([k, [url, read]]) => {
+      if (!shown.has(k) || Date.now() - (eventAt[k] || 0) < 30 * 60e3) return;
+      eventAt[k] = Date.now();
+      try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); events[k] = read(await r.json()); events[k].failed = false; }
+      catch (err) { console.warn(k, err); events[k].failed = true; eventAt[k] = Date.now() - 28 * 60e3; }     // again in two minutes
+    }));
+    drawEvents(); drawFilter(); render();
+  }
+  const EVENT_ICON = {
+    storm: '<path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7ZM8.5 12C8.5 7 12 4 17.5 4M15.5 12c0 5-3.5 8-9 8"/>',
+    quake: '<path d="M2 12h4l2.5-6 4 13 3.5-10 1.5 3H22"/>',
+    ice: '<path d="M3 13h18M6 13l4-8 3 4 2-2 3 6M7 17l3 3 4-1 3-2"/>',
+  };
+  function drawEvents() {
+    eventLayer.clearLayers();
+    for (const k of Object.keys(events)) {
+      if (!shown.has(k)) continue;
+      for (const e of events[k]) {
+        const facts = k === "storm" ? [e.size && `En yüksek rüzgâr ${num(Math.round(e.size))} knot`] : k === "ice" ? [e.size && `Alanı yaklaşık ${num(Math.round(e.size * 3.43))} km²`]
+          : [e.place, e.tsunami && "Bu deprem için tsunami bilgisi yayımlandı"];
+        if (k === "storm" && e.path.length > 1) L.polyline(e.path, { className: "storm-path", weight: 2, interactive: false }).addTo(eventLayer);
+        L.marker([e.lat, e.lon], { icon: L.divIcon({ className: `event ${k}`, iconSize: [28, 28], html: `<svg viewBox="0 0 24 24" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${EVENT_ICON[k]}</g></svg>` }), zIndexOffset: k === "storm" ? 900 : 300, alt: e.name })
+          .bindPopup(`<strong>${esc(e.name)}</strong><br>${facts.filter(Boolean).map(esc).join("<br>")}${facts.some(Boolean) ? "<br>" : ""}<small>${ago(e.ts)}, kaynak: ${k === "quake" ? "USGS" : "NASA EONET"}</small>`).addTo(eventLayer);
+      }
+    }
+  }
+  function stormNear(s) {
+    if (s.lat == null || !shown.has("storm")) return null;
+    const near = events.storm.map((e) => ({ e, km: map.distance([s.lat, s.lon], [e.lat, e.lon]) / 1000 })).filter((x) => x.km <= STORM_KM).sort((a, b) => a.km - b.km)[0];
+    return near ? `${near.e.name}: ${num(Math.round(near.km))} km uzakta` : null;
+  }
+
+  // Wind, waves and current as arrows on a grid of sea points. The free source allows 600 points a minute:
+  // the grid is wide, its points are fixed, and an answer is kept for half an hour.
+  const flowLayer = L.layerGroup().addTo(map), flowAt = { wind: new Map(), sea: new Map() };
+  let flowTimer, flowNo = 0;
+  function drawFlows() {
+    clearTimeout(flowTimer);
+    if (!["wind", "wave", "current"].some((k) => shown.has(k))) { flowLayer.clearLayers(); return; }
+    flowTimer = setTimeout(loadFlows, 500);
+  }
+  async function loadFlows() {
+    const no = ++flowNo, perDeg = 256 * 2 ** map.getZoom() / 360, size = map.getSize(), { left, right } = covered();
+    const step = [.1, .2, .5, 1, 2, 5, 10, 20, 30].find((d) => d * perDeg >= (wide() ? 130 : 95)) || 30;
+    const a = map.containerPointToLatLng([left, size.y]), b = map.containerPointToLatLng([size.x - right, 0]), points = [];
+    for (let y = Math.ceil(Math.max(a.lat, -75) / step); y * step <= Math.min(b.lat, 75); y++) {
+      for (let x = Math.ceil(a.lng / step); x * step <= b.lng; x++) {
+        const lat = +(y * step).toFixed(2), lng = +(x * step).toFixed(2), lon = +L.latLng(lat, lng).wrap().lng.toFixed(2);
+        points.push({ lat, lng, lon, key: `${lat},${lon}` });
+      }
+    }
+    const load = async (kind, url, fields) => {
+      const store = flowAt[kind], need = points.filter((p) => !(Date.now() - store.get(p.key)?.at < 30 * 60e3)).slice(0, 150);
+      if (!need.length) return;
+      const r = await fetch(`${url}?latitude=${need.map((p) => p.lat)}&longitude=${need.map((p) => p.lon)}&current=${fields}`);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      [await r.json()].flat().forEach((d, i) => store.set(need[i].key, { at: Date.now(), sea: !(d.elevation > 0), ...d.current }));
+    };
+    const jobs = [];
+    if (shown.has("wind")) jobs.push(load("wind", "https://api.open-meteo.com/v1/forecast", "wind_speed_10m,wind_direction_10m&wind_speed_unit=kn"));
+    if (shown.has("wave") || shown.has("current")) jobs.push(load("sea", "https://marine-api.open-meteo.com/v1/marine", "wave_height,wave_direction,ocean_current_velocity,ocean_current_direction"));
+    const failed = (await Promise.allSettled(jobs)).some((j) => j.status === "rejected");
+    if (no !== flowNo) return;
+    flowFailed = failed; drawFilter();
+    flowLayer.clearLayers();
+    for (const p of points) {
+      const w = flowAt.wind.get(p.key), s = flowAt.sea.get(p.key), rows = [];
+      const row = (k, v, deg, digits) => { if (shown.has(k) && v != null) rows.push(`<span class="flow ${k}${v >= HARD[k] ? " hard" : ""}">${ARROW(deg)}${fmt(v, digits)}</span>`); };
+      if (w?.sea) row("wind", w.wind_speed_10m, w.wind_direction_10m + 180, 0);
+      row("wave", s?.wave_height, s?.wave_direction + 180, 1);
+      row("current", s?.ocean_current_velocity == null ? null : s.ocean_current_velocity / 1.852, s?.ocean_current_direction, 1);
+      if (rows.length) L.marker([p.lat, p.lng], { icon: L.divIcon({ className: "flows", html: rows.join(""), iconSize: [48, 20 * rows.length] }), interactive: false, keyboard: false, zIndexOffset: -500 }).addTo(flowLayer);
+    }
+  }
+  let flowFailed = false;
+
+  // ---------------------------------------------------------------- the Filtre menu
+  function drawFilter() {
+    const note = (k) => (k in events ? (!shown.has(k) || !eventAt[k] ? "" : events[k].failed ? "alınamadı" : events[k].length ? `şu an ${events[k].length}` : "şu an yok")
+      : ["wind", "wave", "current"].includes(k) && shown.has(k) && flowFailed ? "alınamadı" : "");
+    const row = (k, text, mark = "") => `<label class="switch"><span class="s-text">${mark}${text}</span><small>${note(k)}</small><input type="checkbox" role="switch" value="${k}"${shown.has(k) ? " checked" : ""}><i></i></label>`;
+    const dot = (k) => `<span class="kind" style="--c:${COLORS[k]}"></span>`, on = kindsOn().length;
+    const focused = document.activeElement?.closest?.("#filterMenu") ? document.activeElement.value : null;
+    $("filterMenu").innerHTML = `${row("mine", "Takip ettiklerim")}
+      <div class="f-head"><h4>Diğer gemiler</h4><button class="link" data-kinds="${on ? "none" : "all"}">${on ? "Hepsini kapat" : "Hepsini aç"}</button></div>
+      ${Object.entries(KINDS).map(([k, t]) => row(k, t, dot(k))).join("")}
+      <div class="f-head"><h4>Limanlar ve doğa olayları</h4></div>
+      ${row("ports", "Limanlar")}${Object.entries(NATURE).map(([k, t]) => row(k, t)).join("")}
+      <p class="src">Doğa verisi: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> (CC BY 4.0), <a href="https://eonet.gsfc.nasa.gov/" target="_blank" rel="noopener">NASA EONET</a>, <a href="https://earthquake.usgs.gov/" target="_blank" rel="noopener">USGS</a>. Seyir kararı için kullanmayın.</p>`;
+    if (focused) $("filterMenu").querySelector(`[value=${focused}]`)?.focus();
+  }
+  function applyFilter() {
+    if (kindsOn().length) { if (!map.hasLayer(allShips)) allShips.addTo(map); } else allShips.remove();
+    repaint(); hint(); render(); drawEvents(); drawFlows(); loadEvents();
+  }
+  function setShown(keys, on) {
+    for (const k of keys) if (on) shown.add(k); else shown.delete(k);
+    localStorage.setItem("filtre", JSON.stringify([...shown]));
+    drawFilter(); applyFilter(); searchAll = false; runSearch();
+    if (keys.some((k) => k in KINDS) && (port || portList.length)) refresh();
   }
 
   // Who lies in the port
@@ -633,9 +771,9 @@
       </div>
       ${!d ? `<p class="ext">Gemiler yükleniyor…</p>` : d.error ? `<p class="ext">Gemiler alınamadı: ${esc(d.error)}.</p>` : ""}
       ${g ? GROUPS.filter(([k]) => g[k].length).map(([k]) => `<h4>${titles[k]} (${num(g[k].length)})</h4><ul>${g[k].map(row).join("")}</ul>`).join("") : ""}
-      ${g && !total ? `<p class="ext">Bu alanda ${esc(FILTERS[filter].label.toLocaleLowerCase("tr"))} arasında duyulan gemi yok. Alıcı bu limanı kapsamıyor olabilir; çevreyi büyütmeyi deneyin.</p>` : ""}
+      ${g && !total ? `<p class="ext">Bu alanda filtrede açık olan türlerden duyulan gemi yok. Alıcı bu limanı kapsamıyor olabilir; çevreyi büyütmeyi deneyin.</p>` : ""}
       ${d?.cut ? `<p class="ext">Alan çok kalabalık: listede yalnız en son duyulan gemiler var. Çevreyi küçültürseniz liste tam olur.</p>` : ""}
-      ${total ? `<p class="ext">${esc(FILTERS[filter].label)} gösteriliyor. Durum bilgisini gemiler kendisi gönderir; duran gemilerin sinyali 7 güne kadar eski olabilir.</p>` : ""}`;
+      ${total ? `<p class="ext">${kindsOn().length ? "Filtrede açık olan gemi türleri gösteriliyor. " : ""}Durum bilgisini gemiler kendisi gönderir; duran gemilerin sinyali 7 güne kadar eski olabilir.</p>` : ""}`;
   }
   const render = () => { renderMap(); drawPorts(); renderList(); renderDetail(); };
 
@@ -746,7 +884,7 @@
   let byMmsi = new Map();    // mmsi -> {r: [mmsi, name, type, imo, callsign], key}
   let dirLoading = null, dirLoaded = false;
   const PAGE = 30;
-  let limit = PAGE, results = [], portHits = [], hidden = 0, searchNo = 0;   // hidden: found, but left out by the filter
+  let limit = PAGE, results = [], portHits = [], hidden = 0, searchNo = 0, searchAll = false;   // hidden: found, but left out by the filter
 
   function loadDirectory() {
     dirLoading ??= Promise.all([getRows("directory.json"), getRows("wikidata.json"), listed]).then(([heard, wiki, eu]) => {
@@ -816,17 +954,16 @@
         isFollowed(id) ? `<button class="btn on" data-unfollow="${id}" title="Takipten çıkar">✓ Takipte</button>` : `<button class="btn primary" data-follow="${id}">+ Takip et</button>`}</li>`;
     }).join("") + html;
     if (results.length > limit) html += `<li class="result"><button class="btn more" data-more>Daha fazla göster</button></li>`;
-    if (hidden) html += `<li class="result"><button class="btn more" data-all>Süzgeç dışında ${num(hidden)} gemi daha var: tümünü göster</button></li>`;
+    if (hidden) html += `<li class="result"><button class="btn more" data-all>Filtrede kapalı türlerden ${num(hidden)} gemi daha var: göster</button></li>`;
     $("results").innerHTML = html;
   }
 
-  // With the bulk filter on and nothing typed, the list follows the map
+  // With only bulk carriers switched on and nothing typed, the list follows the map
   function showNear() {
-    if (filter !== "bulk" || norm($("searchInput").value)) return;
+    if (kindsOn().join() !== "bulk" || norm($("searchInput").value)) return;
     results = bulkInView();
     renderResults();
-    $("searchMsg").textContent = !map.hasLayer(allShips) ? "Listelemek için haritadaki gemiler düğmesini açın."
-      : results.length ? `Haritada ${num(results.length)} dökme yük gemisi görünüyor. Yakınlaştırınca daha çoğu çıkar.`
+    $("searchMsg").textContent = results.length ? `Haritada ${num(results.length)} dökme yük gemisi görünüyor. Yakınlaştırınca daha çoğu çıkar.`
       : "Haritanın bu bölümünde dökme yük gemisi görünmüyor. Haritayı kaydırın ya da ad yazın.";
   }
 
@@ -843,7 +980,7 @@
       const found = [...new Set([...live, ...(files || dirLoaded ? searchFiles(q).filter((m) => !liveImos.has(ship(m).imo)) : [])])];
       // a full MMSI or IMO number names one ship: shown whatever its type
       const asked = /^\d{7}(\d\d)?$/.test(q) ? (m) => m === q || String(ship(m).imo) === q : () => false;
-      results = found.filter((m) => asked(m) || FILTERS[filter].test(ship(m)));
+      results = found.filter((m) => asked(m) || searchAll || inLists(ship(m)));
       hidden = found.length - results.length;
       if (/^\d{9}$/.test(q) && !results.includes(q)) results.push(q);
       renderResults();
@@ -851,7 +988,7 @@
         : failed ? `Canlı arama yapılamadı (${failed}); kayıtlı adlar gösteriliyor.`
         : results.length ? `${num(results.length)} gemi listelendi. Haritada görmek için gemiye dokunun.`
         : portHits.length ? "Limana dokununca oradaki gemiler listelenir."
-        : hidden ? `${FILTERS[filter].label} arasında bulunamadı.`
+        : hidden ? "Filtrede açık olan türlerde bulunamadı."
         : "Bulunamadı. Adın başını yazmayı ya da 9 haneli MMSI numarasını deneyin.";
     };
     api(`/vessels?kind=vessel&q=${encodeURIComponent(q)}`).then((d) => {
@@ -864,13 +1001,13 @@
 
   // ---------------------------------------------------------------- events
   let searchTimer;
-  $("searchInput").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 400); });
+  $("searchInput").addEventListener("input", () => { searchAll = false; clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 400); });
   document.addEventListener("click", (ev) => {
     const on = (attr) => ev.target.closest(`[data-${attr}]`)?.dataset[attr];
     if (on("track")) { if (hasMmsi(on("track"))) track(on("track")); else selectListed(on("track"), false, true); }
     else if (on("untrack")) untrack(on("untrack"));
     else if (on("csv")) download([on("csv")], `${nameOf(ship(on("csv")))}_konumlar`);
-    else if (on("all") != null) setFilter("all");
+    else if (on("all") != null) { searchAll = true; runSearch(); }
     else if (on("more") != null) { limit += 100; renderResults(); }
     else if (on("follow")) follow(on("follow"));
     else if (on("unfollow")) unfollow(on("unfollow"));
@@ -892,27 +1029,15 @@
   });
   $("undoBtn").addEventListener("click", () => { $("toast").hidden = true; undo?.(); undo = null; });
   $("searchInput").addEventListener("focus", loadDirectory, { once: true });   // ready by the time the name is typed
-  function showWorld(on) {
-    if (on) allShips.addTo(map); else allShips.remove();
-    $("worldBtn").setAttribute("aria-pressed", on);
-    $("worldHint").hidden = !on;
-    showNear();
-  }
-  $("worldBtn").addEventListener("click", () => showWorld(!map.hasLayer(allShips)));
-  const repaint = () => { for (const { el } of Object.values(allShips._tiles)) paint(el); };
-  function showFilter() {
-    document.querySelector(`#filter [value=${filter}]`).checked = true;
-    $("worldBtn").textContent = FILTERS[filter].label;
-  }
-  function setFilter(name) {
-    filter = name;
-    localStorage.setItem("suzgec", filter);
-    showFilter();
-    if (!map.hasLayer(allShips)) showWorld(true);
-    repaint(); hint(); runSearch(); render();
-    if (port || portList.length) refresh();
-  }
-  $("filter").addEventListener("change", (ev) => setFilter(ev.target.value));
+  const openMenu = (on) => { $("filterMenu").hidden = !on; $("filterBtn").setAttribute("aria-expanded", on); };
+  $("filterBtn").addEventListener("click", () => openMenu($("filterMenu").hidden));
+  $("filterMenu").addEventListener("change", (ev) => setShown([ev.target.value], ev.target.checked));
+  $("filterMenu").addEventListener("click", (ev) => {
+    const kinds = ev.target.closest("[data-kinds]")?.dataset.kinds;
+    if (kinds) setShown(Object.keys(KINDS), kinds === "all");
+  });
+  map.on("click", () => openMenu(false));
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && !$("filterMenu").hidden) { openMenu(false); $("filterBtn").focus(); } });
   $("shareBtn").addEventListener("click", async () => {
     try { await navigator.clipboard.writeText(listLink()); $("shareMsg").textContent = "Bağlantı kopyalandı. Öbür cihazda açınca bu gemiler ve limanlar oradaki listeye eklenir."; }
     catch { prompt("Bu bağlantıyı öbür cihazda açın:", listLink()); }
@@ -928,11 +1053,10 @@
     saveList(); fitPort(); openPort(port, false);
   });
 
-  showFilter();
-  allShips.addTo(map);
-  loadBulk().then(() => { render(); repaint(); if (filter === "bulk") runSearch(); });
+  drawFilter(); applyFilter();
+  loadBulk().then(() => { render(); repaint(); showNear(); });
   new ResizeObserver(() => map.invalidateSize({ animate: false })).observe($("map"));
   Promise.all([loadList(), portsReady]).then(() => { busy = false; render(); refresh(); });
-  setInterval(() => { if (!document.hidden) { refresh(); if (map.hasLayer(allShips)) allShips.redraw(); } }, REFRESH_MS);
+  setInterval(() => { if (!document.hidden) { refresh(); loadEvents(); drawFlows(); if (map.hasLayer(allShips)) allShips.redraw(); } }, REFRESH_MS);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();
