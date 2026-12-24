@@ -3,8 +3,8 @@
    Open Waters AIS API (https://openwaters.io/api/ais/), called by the browser.
    data/directory.json and data/wikidata.json only help the search: they find
    ships by IMO number or by a word inside the name, which the API does not.
-   data/bulk.json and data/emsa.json say which ships are bulk carriers: AIS itself
-   only says "cargo". emsa.json has no MMSI; such a ship goes by the id "imo1234567"
+   data/bulk.json, data/emsa.json and data/usa.json say which ships are bulk carriers: AIS itself
+   only says "cargo". The last two have no MMSI; such a ship goes by the id "imo1234567"
    until lookup() finds it in the live source.
    Positions are never stored in the repository: the source terms forbid
    passing them on as data files. */
@@ -204,7 +204,7 @@
   map.attributionControl.addAttribution('Gemi verisi: <a href="https://openwaters.io/ais/#license">Open Waters AIS</a>, ' +
     '<a href="https://www.aishub.net">AISHub contributors</a>, <a href="https://www.barentswatch.no">BarentsWatch / Kystverket (NLOD)</a>, ' +
     '<a href="https://www.digitraffic.fi">Fintraffic (CC BY 4.0)</a>. ' +
-    'Dökme yük listesi: <a href="https://mrv.emsa.europa.eu/#public/emission-report">EMSA THETIS-MRV</a>, Wikidata');
+    'Dökme yük listesi: <a href="https://mrv.emsa.europa.eu/#public/emission-report">EMSA THETIS-MRV</a>, USACE, Wikidata');
 
   // Every ship, from the source's vector tiles
   const AllShips = L.GridLayer.extend({
@@ -554,7 +554,7 @@
   }
 
   const getRows = (file) => fetch(`data/${file}`).then((r) => (r.ok ? r.json() : [])).catch(() => []);
-  const listed = getRows("emsa.json");
+  const listed = Promise.all([getRows("emsa.json"), getRows("usa.json")]).then((lists) => lists.flat());
   const loadBulk = () => Promise.all([getRows("bulk.json"), listed]).then(([rows, eu]) => {
     for (const [mmsi, imo] of rows) { bulkMmsi.set(mmsi, imo); if (imo) bulkImo.add(imo); }
     for (const [imo, name] of eu) { bulkImo.add(imo); bulkNames.add(norm(name)); }

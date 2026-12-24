@@ -59,21 +59,29 @@ def read(path: Path) -> tuple[int, dict]:
     return int(path.stem), ships
 
 
-def main() -> None:
+def collect(folder: str | None, download, read) -> dict:
+    """{imo: (name, type, last year)} of all yearly files; downloads them when no folder is given."""
     with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tmp)
-        if len(sys.argv) == 1:
-            download(folder)
+        if not folder:
+            download(Path(tmp))
         latest = {}
         with ProcessPoolExecutor(4) as pool:
-            for year, ships in pool.map(read, sorted(folder.glob("20*.xlsx"))):   # later years win
+            for year, ships in pool.map(read, sorted(Path(folder or tmp).glob("20*.xlsx"))):   # later years win
                 latest.update({imo: (*s, year) for imo, s in ships.items()})
-    rows = [[imo, name, year] for imo, (name, kind, year) in sorted(latest.items()) if kind in TYPES]
-    if len(rows) < 6000:
-        raise SystemExit(f"Beklenenden az kayıt geldi ({len(rows)}), dosya değiştirilmedi.")
-    OUT.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]\n",
-                   encoding="utf-8")
-    print(f"{len(rows)} gemi yazıldı: {OUT}")
+    return latest
+
+
+def save(path: Path, rows: list, least: int) -> None:
+    if len(rows) < least:
+        raise SystemExit(f"Beklenenden az kayıt geldi ({len(rows)}), {path.name} değiştirilmedi.")
+    path.write_text("[\n" + ",\n".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) for r in rows) + "\n]\n",
+                    encoding="utf-8")
+    print(f"{len(rows)} gemi yazıldı: {path}")
+
+
+def main() -> None:
+    ships = collect(sys.argv[1] if len(sys.argv) > 1 else None, download, read)
+    save(OUT, [[imo, name, year] for imo, (name, kind, year) in sorted(ships.items()) if kind in TYPES], 6000)
 
 
 if __name__ == "__main__":
